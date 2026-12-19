@@ -4,14 +4,17 @@ for the AKScrobble RemoteServer, so the Tauri client can be developed and
 demoed without the real SP3000 build.
 
 Usage:
-    python3 stub_server.py [port] [--host ADDR] [--server-shape]
+    python3 stub_server.py [port] [--host ADDR]
     # default 127.0.0.1:8765; use --host 0.0.0.0 only for a trusted LAN
-    # --server-shape mimics RemoteServer (int state, {current,max} volume,
-    # positionMs/enabled/option/index control fields)
 
-Pairing token: dev-token  (sent as the X-AKRemote-Token header)
+Pairing: POST /api/pair accepts the FIXED demo code 482916 (any other code is
+403, so the wrong-code path can be tried too) and issues a new random token,
+which stays valid until the stub exits. Unlike the real server the demo code
+never expires or rotates. The static token "dev-token" also still works, for
+the manual setup form. Status JSON and errors follow docs/api.md.
 
 Endpoints mirror the real API:
+    POST /api/pair     no auth; {"code", "clientName"} -> {"token"}
     GET  /api/status   canned but live-updating playback status JSON
     GET  /api/events   SSE stream, pushes /api/status JSON every 2 s
     GET  /api/art      generated PNG artwork (changes per track)
@@ -20,6 +23,7 @@ Endpoints mirror the real API:
 
 import argparse
 import json
+import secrets
 import struct
 import sys
 import threading
@@ -28,6 +32,9 @@ import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TOKEN = "dev-token"
+PAIRING_CODE = "482916"
+VOLUME_MAX = 150
+ISSUED_TOKENS = {TOKEN}
 
 TRACKS = [
     {
@@ -81,7 +88,8 @@ class Playback:
         with self.lock:
             t = TRACKS[self.track_idx]
             doc = {
-                "state": "playing" if self.playing else "paused",
+                "state": 3 if self.playing else 2,  # Android PlaybackState
+                "stateName": "playing" if self.playing else "paused",
                 "title": t["title"],
                 "artist": t["artist"],
                 "album": t["album"],
@@ -92,25 +100,15 @@ class Playback:
                 "trackNumber": 3,
                 "numTracks": 12,
                 "volume": self.volume,
+                "volumeMax": VOLUME_MAX,
                 "battery": {"level": 73, "charging": False},
                 "dar": dict(self.dar),
                 "format": dict(t["format"]),
-                "shuffle": self.shuffle,
-                "repeat": self.repeat,
             }
-            if SERVER_SHAPE:
-                doc["state"] = 3 if self.playing else 2
-                doc["volume"] = {"current": self.volume, "max": 150}
-                del doc["shuffle"], doc["repeat"]
-            return doc
+            return doc  # no shuffle/repeat: not observable on AKMusic
 
     def control(self, body):
         action = body.get("action")
-        if SERVER_SHAPE:
-            names = {"positionMs": "value", "enabled": "darEnabled", "option": "darOption"}
-            body = {names[k]: v for k, v in body.items() if k in names} | {
-                k: v for k, v in body.items() if k in ("action", "value" if action == "setVolume" else "index")
-            }
         with self.lock:
             if action == "play":
                 self.freeze()
@@ -130,7 +128,7 @@ class Playback:
                 self.base_pos_ms = int(body.get("value", 0))
                 self.base_at = time.monotonic()
             elif action == "setVolume":
-                self.volume = max(0, min(150, int(body.get("value", self.volume))))
+                self.volume = max(0, min(VOLUME_MAX, int(body.get("value", self.volume))))
             elif action == "shuffle":
                 self.shuffle = not self.shuffle
             elif action == "repeat":
@@ -143,10 +141,9 @@ class Playback:
             elif action == "jumpToIndex":
                 self.base_pos_ms = 0
                 self.base_at = time.monotonic()
-        return {"ok": True, "action": action}
+        return {"ok": True}
 
 
-SERVER_SHAPE = False
 PLAYBACK = Playback()
 
 
@@ -186,9 +183,9 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _authorized(self):
-        if self.headers.get("X-AKRemote-Token") == TOKEN:
+        if self.headers.get("X-AKRemote-Token") in ISSUED_TOKENS:
             return True
-        self._send_json(401, {"error": "bad or missing X-AKRemote-Token"})
+        self._send_json(401, {"error": "unauthorized"})
         return False
 
     def _send_json(self, code, obj):
@@ -237,36 +234,59 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send_json(404, {"error": "not found"})
 
-    def do_POST(self):
-        if self.path != "/api/control":
-            self._send_json(404, {"error": "not found"})
-            return
-        if not self._authorized():
-            return
+    def _read_json(self):
+        """The request body as a dict, or None after answering 400."""
         length = int(self.headers.get("Content-Length", 0))
         raw = self.rfile.read(length) if length else b"{}"
         try:
             body = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
-            self._send_json(400, {"error": "invalid json"})
+            body = None
+        if not isinstance(body, dict):
+            self._send_json(400, {"error": "invalid_json"})
+            return None
+        return body
+
+    def _pair(self):
+        body = self._read_json()
+        if body is None:
+            return
+        # Neither the code nor the token is ever printed.
+        if body.get("code") != PAIRING_CODE:
+            print("[stub] POST /api/pair rejected", flush=True)
+            self._send_json(403, {"error": "invalid_code"})
+            return
+        token = secrets.token_hex(18)
+        ISSUED_TOKENS.add(token)
+        print(f"[stub] POST /api/pair paired {body.get('clientName')!r}", flush=True)
+        self._send_json(200, {"token": token})
+
+    def do_POST(self):
+        if self.path == "/api/pair":
+            self._pair()
+            return
+        if self.path != "/api/control":
+            self._send_json(404, {"error": "not found"})
+            return
+        if not self._authorized():
+            return
+        body = self._read_json()
+        if body is None:
             return
         print(f"[stub] POST /api/control {body}", flush=True)
         self._send_json(200, PLAYBACK.control(body))
 
 
 def main():
-    global SERVER_SHAPE
     parser = argparse.ArgumentParser(description="AKRemote stub server (development only)")
     parser.add_argument("port", nargs="?", type=int, default=8765)
     parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--server-shape", action="store_true")
     args = parser.parse_args()
-    SERVER_SHAPE = args.server_shape
     port = args.port
     server = ThreadingHTTPServer((args.host, port), Handler)
     print(f"[stub] AKRemote stub server on http://{args.host}:{port}")
-    print(f"[stub] pairing token: {TOKEN}  (header: X-AKRemote-Token)")
-    print("[stub] point AKRemote's manual address at this host and port.")
+    print(f"[stub] pairing code: {PAIRING_CODE}  (manual token: {TOKEN})")
+    print("[stub] enter this host and port under manual setup, then pair.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
