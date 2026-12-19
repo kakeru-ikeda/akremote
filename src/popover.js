@@ -32,7 +32,10 @@
     volReadout: $('volume-readout'),
     darBtns: { off: $('dar-off'), pcm: $('dar-pcm'), dsd: $('dar-dsd') },
     darNote: $('dar-note'),
+    playerName: document.querySelector('#view-connected .player-name span'),
+    disconnectedDesc: document.querySelector('.disconnected-desc'),
   };
+  const defaultDisconnectedDesc = els.disconnectedDesc.textContent;
 
   /* ------------------------------ state ------------------------------ */
   let status = null;          // last /api/status JSON
@@ -46,8 +49,11 @@
   let volDragging = false;
   let lastMarqueeKey = '';
   let lastArtUrl = null;
-  // Shuffle/repeat cannot be read back from AKMusic (design §5): optimistic.
-  const optimistic = { shuffle: false, repeat: false };
+  // Shuffle/repeat cannot be read back from AKMusic (design §5). null = unknown;
+  // after a click it is only our guess, and is labelled as such.
+  const optimistic = { shuffle: null, repeat: null };
+  let toggleDevice = null;
+  let errorTimer = 0;
 
   function isPlayingState(st) {
     if (!st) return false;
@@ -69,21 +75,20 @@
   }
 
   /* Compose the format line exactly like AKMusic's own display:
-     DAR on (DSD):  "6.1MHz / FLAC"   (pill shown)
-     DAR on (PCM):  "384kHz / FLAC"   (pill shown)
-     DAR off:       "24bit / 96kHz / FLAC" (source spec, no pill) */
+     DAR on (DSD):  "6.1MHz / FLAC"                (pill shown)
+     DAR on (PCM):  "384kHz / FLAC" or "352.8kHz / FLAC" for 44.1k sources
+     DAR off:       "24bit / 96kHz / FLAC"         (source spec, no pill) */
   function formatLine(st) {
     const f = st.format || {};
     const codec = f.codec || f.mime || '';
+    const join = (parts) => parts.filter(Boolean).join(' / ');
     const dar = st.dar || {};
     if (dar.enabled) {
-      return { pill: true, text: dar.option === 1 ? `6.1MHz / ${codec}` : `384kHz / ${codec}` };
+      const pcm = f.sampleRate && f.sampleRate % 11025 === 0 ? '352.8kHz' : '384kHz';
+      return { pill: true, text: join([dar.option === 1 ? '6.1MHz' : pcm, codec]) };
     }
-    const parts = [];
-    if (f.bitDepth) parts.push(`${f.bitDepth}bit`);
-    if (f.sampleRate) parts.push(fmtRate(f.sampleRate));
-    if (codec) parts.push(codec);
-    return { pill: false, text: parts.join(' / ') || '—' };
+    const bits = f.bitDepth ? `${f.bitDepth}bit` : '';
+    return { pill: false, text: join([bits, fmtRate(f.sampleRate), codec]) || '—' };
   }
 
   function currentPosMs() {
@@ -111,28 +116,31 @@
   }
 
   function paintDar(st) {
-    const dar = (st && st.dar) || {};
-    const mode = !dar.enabled ? 'off' : dar.option === 1 ? 'dsd' : 'pcm';
+    const dar = st && st.dar;
+    // No DAR information: highlight nothing rather than claim "OFF".
+    const mode = !dar ? null : !dar.enabled ? 'off' : dar.option === 1 ? 'dsd' : 'pcm';
     for (const [k, btn] of Object.entries(els.darBtns)) {
       btn.classList.toggle('is-active', k === mode);
     }
-    els.darNote.textContent =
-      mode === 'off' ? 'アップサンプリング' : mode === 'pcm' ? '最大 384kHz へ変換' : 'DSD へ変換';
+    els.darNote.textContent = {
+      off: 'アップサンプリング',
+      pcm: '最大 384kHz へ変換',
+      dsd: 'DSD へ変換',
+    }[mode] || '状態を取得できません';
+  }
+
+  function paintToggle(btn, label, key) {
+    const reported = status && typeof status[key] === 'boolean';
+    const value = reported ? status[key] : optimistic[key];
+    btn.classList.toggle('is-active', value === true);
+    btn.setAttribute('aria-pressed', value === null ? 'mixed' : String(value));
+    const text = value === null ? '切替（状態は取得できません）' : `：${value ? 'オン' : 'オフ'}`;
+    btn.title = `${label}${text}${!reported && value !== null ? '（推定）' : ''}`;
   }
 
   function paintToggles() {
-    els.btnShuffle.classList.toggle('is-active', optimistic.shuffle);
-    els.btnShuffle.setAttribute('aria-pressed', String(optimistic.shuffle));
-    els.btnShuffle.title = `シャッフル：${optimistic.shuffle ? 'オン' : 'オフ'}`;
-    els.btnRepeat.classList.toggle('is-active', optimistic.repeat);
-    els.btnRepeat.setAttribute('aria-pressed', String(optimistic.repeat));
-    els.btnRepeat.title = `リピート：${optimistic.repeat ? 'オン' : 'オフ'}`;
-    if (status && typeof status.shuffle === 'boolean' && !optimistic.touched) {
-      optimistic.shuffle = status.shuffle;
-    }
-    if (status && typeof status.repeat === 'boolean' && !optimistic.touched) {
-      optimistic.repeat = status.repeat;
-    }
+    paintToggle(els.btnShuffle, 'シャッフル', 'shuffle');
+    paintToggle(els.btnRepeat, 'リピート', 'repeat');
   }
 
   function paintMarquee(st) {
@@ -147,11 +155,12 @@
     els.marqueeItems.forEach((el) => { el.innerHTML = html; });
     els.marqueeViewport.setAttribute('aria-label', `アーティスト：${artist}${album ? ` / アルバム：${album}` : ''}`);
     // Only scroll when the line actually overflows.
+    els.marqueeTrack.classList.remove('no-scroll');
     requestAnimationFrame(() => {
       const item = els.marqueeItems[0];
-      const fits = item.offsetWidth <= els.marqueeViewport.offsetWidth + 4;
+      const textWidth = item.offsetWidth - parseFloat(getComputedStyle(item).paddingRight);
+      const fits = textWidth <= els.marqueeViewport.offsetWidth * 0.9; // edge fade
       els.marqueeTrack.classList.toggle('no-scroll', fits);
-      els.marqueeItems[1].style.visibility = fits ? 'hidden' : '';
     });
   }
 
@@ -170,7 +179,7 @@
       level = typeof b.level === 'number' ? b.level : null;
       charging = !!b.charging;
     }
-    if (level === null) {
+    if (level === null || level < 0) {
       els.battery.style.visibility = 'hidden';
       return;
     }
@@ -184,14 +193,27 @@
     const connected = !!(snap && snap.connected && snap.status);
     els.viewConnected.hidden = !connected;
     els.viewDisconnected.hidden = connected;
-    if (!connected) return;
+    if (!connected) {
+      // Drop everything learned from the dead session.
+      status = null;
+      optimistic.shuffle = optimistic.repeat = null;
+      els.disconnectedDesc.textContent = snap && snap.error === 'unauthorized'
+        ? 'ペアリングトークンが一致しません。設定から入力し直してください。'
+        : defaultDisconnectedDesc;
+      return;
+    }
+    if (snap.deviceName !== toggleDevice) {
+      toggleDevice = snap.deviceName;
+      optimistic.shuffle = optimistic.repeat = null;
+    }
 
     const st = snap.status;
     status = st;
     playing = isPlayingState(st);
     durationMs = st.durationMs || 0;
     basePosMs = st.positionMs || 0;
-    baseAtMs = performance.now();
+    // Age the position by however long ago it was first reported.
+    baseAtMs = performance.now() - Math.max(0, Date.now() - (snap.receivedAtMs || Date.now()));
     speed = typeof st.speed === 'number' ? st.speed : playing ? 1 : 0;
 
     els.hdrDevice.textContent = `${snap.deviceName || 'SP3000'} 接続中`;
@@ -220,16 +242,40 @@
       }
     }
 
-    if (!volDragging && typeof st.volume === 'number') paintVolume(st.volume);
+    const volume = volumeOf(st);
+    if (!volDragging && volume !== null) paintVolume(volume);
     paintDar(st);
     paintToggles();
     paintSeek();
   }
 
+  // docs/api.md: number; RemoteServer: { current, max }.
+  function volumeOf(st) {
+    const v = st && st.volume;
+    if (typeof v === 'number') return v;
+    return v && typeof v.current === 'number' ? v.current : null;
+  }
+
   /* ---------------------------- controls ----------------------------- */
+  function showError(code) {
+    const message = {
+      not_connected: '未接続です',
+      player_unavailable: 'プレイヤー未接続',
+      write_settings_not_granted: 'DAR: SP3000 側の設定変更許可が必要',
+    }[code] || '操作に失敗しました';
+    els.playerName.textContent = message;
+    clearTimeout(errorTimer);
+    errorTimer = setTimeout(() => (els.playerName.textContent = 'AKMusic'), 4000);
+  }
+
   function control(action, extra) {
-    invoke('control', { action, extra: extra || null }).catch((e) =>
-      console.warn(`[akremote] control ${action} failed:`, e)
+    return invoke('control', { action, extra: extra || null }).then(
+      () => true,
+      (e) => {
+        console.warn(`[akremote] control ${action} failed:`, e);
+        showError(String(e));
+        return false;
+      }
     );
   }
 
@@ -237,36 +283,29 @@
   $('btn-next').addEventListener('click', () => control('next'));
   $('btn-prev').addEventListener('click', () => control('prev'));
 
-  els.btnShuffle.addEventListener('click', () => {
-    optimistic.shuffle = !optimistic.shuffle;
-    optimistic.touched = true;
+  // Send-only toggles: flip the guess, and take it back if the send fails.
+  function sendToggle(key) {
+    const previous = optimistic[key];
+    optimistic[key] = !previous;
     paintToggles();
-    control('shuffle');
-  });
-  els.btnRepeat.addEventListener('click', () => {
-    optimistic.repeat = !optimistic.repeat;
-    optimistic.touched = true;
-    paintToggles();
-    control('repeat');
-  });
+    control(key).then((ok) => {
+      if (!ok) {
+        optimistic[key] = previous;
+        paintToggles();
+      }
+    });
+  }
+  els.btnShuffle.addEventListener('click', () => sendToggle('shuffle'));
+  els.btnRepeat.addEventListener('click', () => sendToggle('repeat'));
 
+  // No optimistic repaint: the status re-read after the command confirms it.
   for (const [mode, btn] of Object.entries(els.darBtns)) {
     btn.addEventListener('click', () => {
       const extra =
         mode === 'off'
           ? { darEnabled: false }
-          : mode === 'pcm'
-            ? { darEnabled: true, darOption: 0 }
-            : { darEnabled: true, darOption: 1 };
+          : { darEnabled: true, darOption: mode === 'dsd' ? 1 : 0 };
       control('setDar', extra);
-      // Optimistic repaint; the next SSE status confirms it.
-      if (status) {
-        status.dar = { enabled: extra.darEnabled, option: extra.darOption || 0 };
-        paintDar(status);
-        const fl = formatLine(status);
-        els.darPill.style.display = fl.pill ? '' : 'none';
-        els.formatSpec.textContent = fl.text;
-      }
     });
   }
 
@@ -274,7 +313,7 @@
   $('btn-settings').addEventListener('click', openSettings);
   $('btn-settings-2').addEventListener('click', openSettings);
   $('btn-retry').addEventListener('click', () => {
-    invoke('get_snapshot').then(render).catch(() => {});
+    invoke('reconnect').catch(() => {});
   });
 
   document.addEventListener('keydown', (e) => {
@@ -287,9 +326,10 @@
     return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
   }
 
-  function bindDrag(el, { onMove, onCommit }) {
+  function bindDrag(el, { canStart, onMove, onCommit, onCancel }) {
     let active = false;
     el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || !canStart()) return;
       active = true;
       el.setPointerCapture(e.pointerId);
       onMove(sliderRatio(el, e.clientX));
@@ -297,16 +337,21 @@
     el.addEventListener('pointermove', (e) => {
       if (active) onMove(sliderRatio(el, e.clientX));
     });
-    const end = (e) => {
+    el.addEventListener('pointerup', (e) => {
       if (!active) return;
       active = false;
       onCommit(sliderRatio(el, e.clientX));
-    };
-    el.addEventListener('pointerup', end);
-    el.addEventListener('pointercancel', end);
+    });
+    // A cancelled gesture must never send anything (volume accidents).
+    el.addEventListener('pointercancel', () => {
+      if (!active) return;
+      active = false;
+      onCancel();
+    });
   }
 
   bindDrag(els.seekSlider, {
+    canStart: () => durationMs > 0,
     onMove: (r) => {
       seekDragging = true;
       seekPreviewMs = r * durationMs;
@@ -320,9 +365,14 @@
       paintSeek();
       control('seek', { value: target });
     },
+    onCancel: () => {
+      seekDragging = false;
+      paintSeek();
+    },
   });
 
   bindDrag(els.volSlider, {
+    canStart: () => volumeOf(status) !== null,
     onMove: (r) => {
       volDragging = true;
       paintVolume(r * 150);
@@ -333,6 +383,10 @@
       paintVolume(v);
       control('setVolume', { value: v });
     },
+    onCancel: () => {
+      volDragging = false;
+      paintVolume(volumeOf(status));
+    },
   });
 
   /* ------------------------------ loop ------------------------------- */
@@ -341,6 +395,15 @@
     requestAnimationFrame(tick);
   })();
 
-  invoke('get_snapshot').then(render).catch((e) => console.warn(e));
-  listen('akr://status', (e) => render(e.payload)).catch((e) => console.warn(e));
+  // Subscribe first, then read the current state, so no update falls between.
+  let pushed = false;
+  listen('akr://status', (e) => {
+    pushed = true;
+    render(e.payload);
+  })
+    .then(() => invoke('get_snapshot'))
+    .then((snap) => {
+      if (!pushed) render(snap);
+    })
+    .catch((e) => console.warn(e));
 })();

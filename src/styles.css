@@ -237,7 +237,9 @@ body {
   animation: artist-marquee 13s linear infinite;
 }
 
-.marquee-track.no-scroll { animation: none; }
+.marquee-track.no-scroll { animation: none; width: 100%; justify-content: center; }
+.marquee-track.no-scroll .marquee-item { padding-right: 0; }
+.marquee-track.no-scroll .marquee-item + .marquee-item { display: none; }
 .marquee-viewport:hover .marquee-track { animation-play-state: paused; }
 
 .album-inline { color: var(--ak-red); }

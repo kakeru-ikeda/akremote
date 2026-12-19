@@ -12,6 +12,7 @@
 
   let devices = [];
   let selectedId = null; // mDNS id, or 'manual'
+  let savedDevice = null;
 
   function renderDevices() {
     listEl.querySelectorAll('.device-item').forEach((n) => n.remove());
@@ -45,6 +46,9 @@
       const cfg = await invoke('get_config');
       tokenEl.value = cfg.token || '';
       selectedId = cfg.deviceId || null;
+      savedDevice = cfg.device || null;
+      hostEl.value = '';
+      portEl.value = '';
       if (cfg.device) {
         hostEl.value = cfg.device.host || '';
         portEl.value = cfg.device.port ? String(cfg.device.port) : '';
@@ -57,12 +61,27 @@
   }
 
   $('btn-save').addEventListener('click', async () => {
-    const host = hostEl.value.trim();
-    const port = parseInt(portEl.value, 10) || 8765;
+    // Accept a pasted "http://host:port/" as well as a bare host.
+    let host = hostEl.value.trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+    let port = parseInt(portEl.value, 10) || 8765;
+    const withPort = host.match(/^([^:]+|\[.*\]):(\d+)$/);
+    if (withPort) {
+      host = withPort[1];
+      port = parseInt(withPort[2], 10);
+    }
+    if (port < 1 || port > 65535) {
+      noteEl.textContent = 'ポートは 1〜65535';
+      return;
+    }
+    hostEl.value = host;
+    portEl.value = host ? String(port) : '';
     let device = null;
     let deviceId = null;
 
-    const discovered = devices.find((d) => d.id === selectedId);
+    // A selected mDNS device that is currently offline keeps its identity.
+    const discovered =
+      devices.find((d) => d.id === selectedId) ||
+      (savedDevice && savedDevice.discovered && savedDevice.id === selectedId ? savedDevice : null);
     if (discovered && discovered.host === host && discovered.port === port) {
       device = discovered;
       deviceId = discovered.id;
@@ -74,6 +93,9 @@
     const config = { token: tokenEl.value.trim(), deviceId, device };
     try {
       await invoke('save_config', { config });
+      savedDevice = device;
+      selectedId = deviceId;
+      renderDevices();
       noteEl.textContent = '保存しました';
       setTimeout(() => (noteEl.textContent = ''), 2500);
     } catch (e) {
@@ -89,6 +111,8 @@
     devices = e.payload || [];
     renderDevices();
   }).catch(() => {});
+
+  listen('akr://settings-shown', load).catch(() => {});
 
   load();
 })();
