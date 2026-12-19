@@ -41,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, windows-latest, ubuntu-22.04]
+        os: [macos-15, windows-latest, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
@@ -97,11 +97,11 @@ jobs:
       # The build job has no signing key, so `tauri build` must not create updater
       # artifacts itself; the sign job signs the collected bundles instead.
       - name: Build macOS bundles
-        if: matrix.os == 'macos-14'
+        if: matrix.os == 'macos-15'
         run: npm run tauri build -- --bundles app,dmg --config tools/release/tauri.ci.conf.json
 
       - name: Build Windows or Linux bundles
-        if: matrix.os != 'macos-14'
+        if: matrix.os != 'macos-15'
         run: npm run tauri build -- --config tools/release/tauri.ci.conf.json
 
       - name: Collect bundles
