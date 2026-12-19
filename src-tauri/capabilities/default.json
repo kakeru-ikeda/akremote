@@ -1,0 +1,1 @@
+{"$schema":"../gen/schemas/desktop-schema.json","description":"Default capability for AKRemote windows","identifier":"default","permissions":["core:default"],"windows":["popover","settings"]}
