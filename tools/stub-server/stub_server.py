@@ -222,6 +222,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-cache")
             self.send_header("Connection", "keep-alive")
             self.end_headers()
+            peer = self.client_address[1]
+            print(f"[stub] events open :{peer}", flush=True)
             try:
                 while True:
                     payload = json.dumps(PLAYBACK.status())
@@ -230,6 +232,8 @@ class Handler(BaseHTTPRequestHandler):
                     time.sleep(2)
             except (BrokenPipeError, ConnectionResetError):
                 pass
+            finally:
+                print(f"[stub] events close :{peer}", flush=True)
         else:
             self._send_json(404, {"error": "not found"})
 

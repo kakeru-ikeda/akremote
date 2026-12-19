@@ -130,12 +130,16 @@
   }
 
   function paintToggle(btn, label, key) {
-    const reported = status && typeof status[key] === 'boolean';
-    const value = reported ? status[key] : optimistic[key];
+    // AKMusic does not expose this state, so even a server-sent value is only
+    // an initial guess and is never presented as confirmed.
+    if (optimistic[key] === null && status && typeof status[key] === 'boolean') {
+      optimistic[key] = status[key];
+    }
+    const value = optimistic[key];
     btn.classList.toggle('is-active', value === true);
     btn.setAttribute('aria-pressed', value === null ? 'mixed' : String(value));
     const text = value === null ? '切替（状態は取得できません）' : `：${value ? 'オン' : 'オフ'}`;
-    btn.title = `${label}${text}${!reported && value !== null ? '（推定）' : ''}`;
+    btn.title = `${label}${text}${value !== null ? '（推定）' : ''}`;
   }
 
   function paintToggles() {
