@@ -106,3 +106,28 @@ h2 {
 .btn:hover { background: rgba(255, 255, 255, 0.12); }
 .btn-primary { background: var(--ak-red); border-color: var(--ak-red); color: #fff; }
 .btn-primary:hover { background: #f0324a; }
+
+.target { font-size: 12px; color: #c9ccd2; margin-bottom: 8px; overflow-wrap: anywhere; }
+.code-row { display: flex; align-items: center; gap: 10px; }
+.code-input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  text-align: center;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  font-variant-numeric: tabular-nums;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #ffffff;
+  outline: none;
+}
+.code-input:focus { border-color: var(--ak-red); }
+.btn:disabled { opacity: 0.45; cursor: default; }
+.pair-note { min-height: 18px; margin: 6px 0; font-size: 12px; line-height: 1.5; color: #4ec486; }
+.pair-note.is-error { color: #ff7a8a; }
+.advanced summary { font-size: 12px; color: #9a9ea8; cursor: pointer; }
+.advanced[open] summary { margin-bottom: 12px; }
+.actions-end { justify-content: flex-end; }

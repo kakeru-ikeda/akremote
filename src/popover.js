@@ -109,10 +109,12 @@
   }
 
   function paintVolume(v) {
-    const val = Math.max(0, Math.min(150, Math.round(v || 0)));
-    els.volFill.style.width = `${((val / 150) * 100).toFixed(1)}%`;
+    const max = volumeMaxOf(status);
+    const val = Math.max(0, Math.min(max, Math.round(v || 0)));
+    els.volFill.style.width = `${((val / max) * 100).toFixed(1)}%`;
+    els.volSlider.setAttribute('aria-valuemax', String(max));
     els.volSlider.setAttribute('aria-valuenow', String(val));
-    els.volReadout.innerHTML = `${val}<span class="volume-scale">/150</span>`;
+    els.volReadout.innerHTML = `${val}<span class="volume-scale">/${max}</span>`;
   }
 
   function paintDar(st) {
@@ -202,7 +204,7 @@
       status = null;
       optimistic.shuffle = optimistic.repeat = null;
       els.disconnectedDesc.textContent = snap && snap.error === 'unauthorized'
-        ? 'ペアリングトークンが一致しません。設定から入力し直してください。'
+        ? 'ペアリングが無効です。設定からもう一度ペアリングしてください。'
         : defaultDisconnectedDesc;
       return;
     }
@@ -253,7 +255,13 @@
     paintSeek();
   }
 
-  // docs/api.md: number; RemoteServer: { current, max }.
+  // docs/api.md: number + volumeMax. { current, max } (the first server
+  // build) is still accepted, as it costs next to nothing.
+  function volumeMaxOf(st) {
+    const max = (st && st.volumeMax) || (st && st.volume && st.volume.max);
+    return typeof max === 'number' && max > 0 ? max : 150;
+  }
+
   function volumeOf(st) {
     const v = st && st.volume;
     if (typeof v === 'number') return v;
@@ -266,6 +274,9 @@
       not_connected: '未接続です',
       player_unavailable: 'プレイヤー未接続',
       write_settings_not_granted: 'DAR: SP3000 側の設定変更許可が必要',
+      write_settings_rejected: 'DAR: SP3000 が変更を拒否',
+      volume_not_permitted: '音量変更が許可されていません',
+      audio_unavailable: '音量を操作できません',
     }[code] || '操作に失敗しました';
     els.playerName.textContent = message;
     clearTimeout(errorTimer);
@@ -379,11 +390,11 @@
     canStart: () => volumeOf(status) !== null,
     onMove: (r) => {
       volDragging = true;
-      paintVolume(r * 150);
+      paintVolume(r * volumeMaxOf(status));
     },
     onCommit: (r) => {
       volDragging = false;
-      const v = Math.round(r * 150);
+      const v = Math.round(r * volumeMaxOf(status));
       paintVolume(v);
       control('setVolume', { value: v });
     },

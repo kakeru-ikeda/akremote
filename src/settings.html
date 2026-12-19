@@ -17,8 +17,19 @@
       </div>
     </section>
 
-    <section>
-      <h2>手動接続 / ペアリング</h2>
+    <form id="pair-form" novalidate>
+      <h2>ペアリング</h2>
+      <p class="target" id="pair-target">上の一覧から SP3000 を選んでください。</p>
+      <div class="code-row">
+        <input id="in-code" class="code-input" type="text" inputmode="numeric" maxlength="7" placeholder="000 000" aria-label="6桁のペアリングコード" autocomplete="off" spellcheck="false">
+        <button id="btn-pair" class="btn btn-primary" type="submit">ペアリング</button>
+      </div>
+      <p class="pair-note" id="pair-note" role="status" aria-live="polite"></p>
+      <p class="hint">コードは SP3000 の AKScrobble → Remote settings に表示されます（10分で更新）。</p>
+    </form>
+
+    <details class="advanced">
+      <summary>詳細設定 / 手動接続</summary>
       <label class="field">
         <span>アドレス（ホスト名または IP）</span>
         <input id="in-host" type="text" placeholder="192.168.40.218" autocomplete="off" spellcheck="false">
@@ -28,16 +39,18 @@
         <input id="in-port" type="number" min="1" max="65535" placeholder="8765">
       </label>
       <label class="field">
-        <span>ペアリングトークン</span>
-        <input id="in-token" type="password" placeholder="AKScrobble の Remote 設定に表示されるトークン" autocomplete="off" spellcheck="false">
+        <span>トークン</span>
+        <input id="in-token" type="password" placeholder="ペアリングすると自動で保存されます" autocomplete="off" spellcheck="false">
       </label>
-      <p class="hint">トークンは AKScrobble（SP3000 側）の Remote 設定画面で表示・再発行できます。入力したアドレスは、検出されたデバイスを選んだ場合も上書きできます。</p>
-    </section>
+      <p class="hint">検出されない場合は、アドレスを入力してから上のコードでペアリングできます。</p>
+      <div class="actions">
+        <span id="save-note" class="save-note"></span>
+        <button id="btn-save" class="btn" type="button">保存</button>
+      </div>
+    </details>
 
-    <div class="actions">
-      <span id="save-note" class="save-note"></span>
+    <div class="actions actions-end">
       <button id="btn-close" class="btn" type="button">閉じる</button>
-      <button id="btn-save" class="btn btn-primary" type="button">保存</button>
     </div>
   </main>
   <script src="settings.js"></script>

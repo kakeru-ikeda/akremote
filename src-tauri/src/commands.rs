@@ -36,6 +36,49 @@ pub async fn save_config(
     saved.map_err(|e| e.to_string())
 }
 
+/// Exchange the 6-digit code for a token, then save it with the device and
+/// connect. Errors are the fixed codes of `client::request_pairing`.
+#[tauri::command]
+pub async fn pair_device(
+    state: State<'_, Arc<Core>>,
+    device: DeviceInfo,
+    code: String,
+) -> Result<(), String> {
+    let name = client_name();
+    let token = crate::client::request_pairing(&state.http, &device, &code, &name).await?;
+    let saved = {
+        let mut store = state.config.write().await;
+        store.config = Config {
+            token,
+            device_id: Some(device.id.clone()),
+            device: Some(device),
+        };
+        store.save()
+    };
+    state.notify_changed();
+    saved.map_err(|e| {
+        eprintln!("[akremote] saving the paired config failed: {e}");
+        "save_failed".to_string()
+    })
+}
+
+/// This machine's hostname, shown in the player's list of paired clients.
+fn client_name() -> String {
+    // COMPUTERNAME first: on Windows it avoids spawning a console process.
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .or_else(|| {
+            let out = std::process::Command::new("hostname").output().ok()?;
+            String::from_utf8(out.stdout).ok()
+        })
+        .map(|n| {
+            let n = n.trim();
+            n.strip_suffix(".local").unwrap_or(n).chars().take(64).collect::<String>()
+        })
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "AKRemote".to_string())
+}
+
 /// "Search again": retry immediately instead of waiting out the backoff.
 #[tauri::command]
 pub fn reconnect(state: State<'_, Arc<Core>>) {

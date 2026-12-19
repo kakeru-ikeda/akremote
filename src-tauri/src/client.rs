@@ -366,29 +366,70 @@ async fn fetch_art(
     Ok(Some(format!("data:{mime};base64,{b64}")))
 }
 
-/// Build the POST /api/control body. docs/api.md and the current RemoteServer
-/// disagree on some field names, so both spellings are sent; each side ignores
-/// the keys it does not know.
+/// Build the POST /api/control body (field names per docs/api.md).
 fn control_body(action: &str, extra: Option<Value>) -> Result<Value, String> {
+    if !matches!(
+        action,
+        "play" | "pause" | "next" | "prev" | "shuffle" | "repeat" | "setVolume" | "seek"
+            | "jumpToIndex" | "setDar"
+    ) {
+        return Err(format!("unknown action: {action}"));
+    }
     let mut body = match extra {
         Some(Value::Object(m)) => m,
         _ => Map::new(),
     };
-    let aliases: &[(&str, &str)] = match action {
-        "play" | "pause" | "next" | "prev" | "shuffle" | "repeat" => &[],
-        "setVolume" => &[],
-        "seek" => &[("value", "positionMs")],
-        "jumpToIndex" => &[("value", "index")],
-        "setDar" => &[("darEnabled", "enabled"), ("darOption", "option")],
-        _ => return Err(format!("unknown action: {action}")),
-    };
-    for (contract, server) in aliases {
-        if let Some(v) = body.get(*contract).cloned() {
-            body.insert((*server).to_string(), v);
-        }
-    }
     body.insert("action".to_string(), json!(action));
     Ok(Value::Object(body))
+}
+
+/// Accept the code as shown on the player ("482 916"): exactly 6 digits.
+fn normalize_code(input: &str) -> Option<String> {
+    let code: String = input.chars().filter(|c| !c.is_whitespace()).collect();
+    (code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit())).then_some(code)
+}
+
+/// Map a POST /api/pair response to the token or a fixed error code. A server
+/// without pairing support answers 401 (auth runs before routing) or 404.
+fn pair_outcome(status: u16, body: Option<&Value>) -> Result<String, &'static str> {
+    match status {
+        200 => body
+            .and_then(|v| v.get("token"))
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_graphic()))
+            .map(str::to_string)
+            .ok_or("bad_response"),
+        403 => Err("invalid_code"),
+        401 | 404 => Err("unsupported"),
+        _ => Err("bad_response"),
+    }
+}
+
+/// Exchange a pairing code for a long-term token. Errors are fixed codes so
+/// that neither the code nor a token can leak into messages or logs.
+pub async fn request_pairing(
+    http: &reqwest::Client,
+    device: &DeviceInfo,
+    code: &str,
+    client_name: &str,
+) -> Result<String, &'static str> {
+    let code = normalize_code(code).ok_or("bad_code_format")?;
+    let resp = http
+        .post(format!("{}/api/pair", device.base_url()))
+        .json(&json!({ "code": code, "clientName": client_name }))
+        .timeout(REQUEST_TIMEOUT)
+        .send()
+        .await
+        .map_err(|e| {
+            if e.is_builder() {
+                "bad_address"
+            } else {
+                "unreachable"
+            }
+        })?;
+    let status = resp.status().as_u16();
+    let body = resp.json::<Value>().await.ok();
+    pair_outcome(status, body.as_ref())
 }
 
 /// Fire one control command at the connected device.
@@ -447,14 +488,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn control_bodies_cover_contract_and_server_names() {
+    fn control_bodies_use_contract_names_only() {
         let seek = control_body("seek", Some(json!({ "value": 5 }))).unwrap();
-        assert_eq!(seek, json!({ "action": "seek", "value": 5, "positionMs": 5 }));
+        assert_eq!(seek, json!({ "action": "seek", "value": 5 }));
         let dar = control_body("setDar", Some(json!({ "darEnabled": true, "darOption": 1 }))).unwrap();
-        assert_eq!(dar["enabled"], json!(true));
-        assert_eq!(dar["option"], json!(1));
-        assert_eq!(dar["darOption"], json!(1));
+        assert_eq!(dar, json!({ "action": "setDar", "darEnabled": true, "darOption": 1 }));
         assert!(control_body("volumeUp", None).is_err());
+    }
+
+    #[test]
+    fn pairing_code_accepts_grouped_digits_only() {
+        assert_eq!(normalize_code(" 482 916 ").as_deref(), Some("482916"));
+        for bad in ["", "48291", "4829160", "48291a", "４８２９１６"] {
+            assert_eq!(normalize_code(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn pairing_responses_map_to_fixed_codes() {
+        let ok = json!({ "token": "abc123" });
+        assert_eq!(pair_outcome(200, Some(&ok)), Ok("abc123".to_string()));
+        assert_eq!(pair_outcome(200, Some(&json!({ "token": "" }))), Err("bad_response"));
+        assert_eq!(pair_outcome(200, None), Err("bad_response"));
+        assert_eq!(pair_outcome(403, None), Err("invalid_code"));
+        assert_eq!(pair_outcome(401, None), Err("unsupported"));
+        assert_eq!(pair_outcome(404, None), Err("unsupported"));
+        assert_eq!(pair_outcome(500, None), Err("bad_response"));
     }
 
     #[test]

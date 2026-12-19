@@ -341,6 +341,7 @@ pub fn run() {
             commands::get_devices,
             commands::get_config,
             commands::save_config,
+            commands::pair_device,
             commands::reconnect,
             commands::control,
             commands::open_popover,
