@@ -5,6 +5,7 @@
   const $ = (id) => document.getElementById(id);
   const listEl = $('device-list');
   const emptyEl = $('device-empty');
+  const lanHintEl = $('lan-hint');
   const hostEl = $('in-host');
   const portEl = $('in-port');
   const tokenEl = $('in-token');
@@ -27,6 +28,30 @@
   let devices = [];
   let selectedId = null; // mDNS id, or 'manual'
   let savedDevice = null;
+
+  const isMac = /^Mac/.test(navigator.platform || '');
+  let lanHintTimer = null;
+
+  function updateLanHint() {
+    if (!isMac) {
+      lanHintEl.hidden = true;
+      return;
+    }
+    if (devices.length > 0) {
+      if (lanHintTimer) {
+        clearTimeout(lanHintTimer);
+        lanHintTimer = null;
+      }
+      lanHintEl.hidden = true;
+      return;
+    }
+    if (!lanHintTimer && lanHintEl.hidden) {
+      lanHintTimer = setTimeout(() => {
+        lanHintTimer = null;
+        if (!devices.length) lanHintEl.hidden = false;
+      }, 10000);
+    }
+  }
 
   function renderDevices() {
     listEl.querySelectorAll('.device-item').forEach((n) => n.remove());
@@ -117,6 +142,7 @@
       codeEl.value = '';
       pairNote('');
       devices = await invoke('get_devices');
+      updateLanHint();
       renderDevices();
     } catch (e) {
       console.warn(e);
@@ -193,6 +219,7 @@
 
   listen('akr://devices', (e) => {
     devices = e.payload || [];
+    updateLanHint();
     renderDevices();
   }).catch(() => {});
 
