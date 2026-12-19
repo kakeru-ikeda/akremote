@@ -30,8 +30,6 @@
     volSlider: $('volume-slider'),
     volFill: $('volume-fill'),
     volReadout: $('volume-readout'),
-    darBtns: { off: $('dar-off'), pcm: $('dar-pcm'), dsd: $('dar-dsd') },
-    darNote: $('dar-note'),
     playerName: document.querySelector('#view-connected .player-name span'),
     disconnectedDesc: document.querySelector('.disconnected-desc'),
   };
@@ -115,20 +113,6 @@
     els.volSlider.setAttribute('aria-valuemax', String(max));
     els.volSlider.setAttribute('aria-valuenow', String(val));
     els.volReadout.innerHTML = `${val}<span class="volume-scale">/${max}</span>`;
-  }
-
-  function paintDar(st) {
-    const dar = st && st.dar;
-    // No DAR information: highlight nothing rather than claim "OFF".
-    const mode = !dar ? null : !dar.enabled ? 'off' : dar.option === 1 ? 'dsd' : 'pcm';
-    for (const [k, btn] of Object.entries(els.darBtns)) {
-      btn.classList.toggle('is-active', k === mode);
-    }
-    els.darNote.textContent = {
-      off: 'アップサンプリング',
-      pcm: '最大 384kHz へ変換',
-      dsd: 'DSD へ変換',
-    }[mode] || '状態を取得できません';
   }
 
   function paintToggle(btn, label, key) {
@@ -250,7 +234,6 @@
 
     const volume = volumeOf(st);
     if (!volDragging && volume !== null) paintVolume(volume);
-    paintDar(st);
     paintToggles();
     paintSeek();
   }
@@ -312,17 +295,6 @@
   }
   els.btnShuffle.addEventListener('click', () => sendToggle('shuffle'));
   els.btnRepeat.addEventListener('click', () => sendToggle('repeat'));
-
-  // No optimistic repaint: the status re-read after the command confirms it.
-  for (const [mode, btn] of Object.entries(els.darBtns)) {
-    btn.addEventListener('click', () => {
-      const extra =
-        mode === 'off'
-          ? { darEnabled: false }
-          : { darEnabled: true, darOption: mode === 'dsd' ? 1 : 0 };
-      control('setDar', extra);
-    });
-  }
 
   const openSettings = () => invoke('open_settings').catch(() => {});
   $('btn-settings').addEventListener('click', openSettings);

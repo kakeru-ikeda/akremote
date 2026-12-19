@@ -85,7 +85,7 @@ pub fn reconnect(state: State<'_, Arc<Core>>) {
     state.notify_changed();
 }
 
-/// action: play|pause|toggle|next|prev|seek|shuffle|repeat|setVolume|setDar|jumpToIndex
+/// action: play|pause|toggle|next|prev|seek|shuffle|repeat|setVolume|jumpToIndex
 /// extra: JSON object merged into the request body (e.g. {"value": 120}).
 #[tauri::command]
 pub async fn control(

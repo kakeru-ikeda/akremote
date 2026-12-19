@@ -14,7 +14,8 @@ notification-access permission is needed.
 - Transport: play / pause / next / previous / seek
 - Jump to any track inside the current playback context
 - Library & playlist browsing (MediaStore), volume (0–150)
-- DAR on/off and PCM (352.8/384kHz) / DSD mode switching
+- DAR state display, including the PCM (352.8/384kHz) / DSD mode (read-only:
+  Android rejects DAR writes from non-privileged apps)
 - Shuffle / repeat toggles (send-only; state is not observable from the session)
 
 Out of scope (no entry point exists on the firmware): switching the playback

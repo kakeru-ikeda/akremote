@@ -371,7 +371,7 @@ fn control_body(action: &str, extra: Option<Value>) -> Result<Value, String> {
     if !matches!(
         action,
         "play" | "pause" | "next" | "prev" | "shuffle" | "repeat" | "setVolume" | "seek"
-            | "jumpToIndex" | "setDar"
+            | "jumpToIndex"
     ) {
         return Err(format!("unknown action: {action}"));
     }
@@ -491,8 +491,8 @@ mod tests {
     fn control_bodies_use_contract_names_only() {
         let seek = control_body("seek", Some(json!({ "value": 5 }))).unwrap();
         assert_eq!(seek, json!({ "action": "seek", "value": 5 }));
-        let dar = control_body("setDar", Some(json!({ "darEnabled": true, "darOption": 1 }))).unwrap();
-        assert_eq!(dar, json!({ "action": "setDar", "darEnabled": true, "darOption": 1 }));
+        // DAR is display-only in v1: the client must not be able to send it.
+        assert!(control_body("setDar", Some(json!({ "darEnabled": true }))).is_err());
         assert!(control_body("volumeUp", None).is_err());
     }
 

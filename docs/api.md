@@ -98,10 +98,16 @@ Body: `{ "action": ..., ... }`
 | seek | `value` (ms) | absolute seek |
 | setVolume | `value` (0–`volumeMax`) | AudioManager STREAM_MUSIC |
 | shuffle / repeat | — | AKMusic custom actions (state not observable) |
-| setDar | `darEnabled` (bool) and/or `darOption` (0=PCM, 1=DSD) | Settings.System dar_enable / dar_option |
+| setDar | `darEnabled` (bool) and/or `darOption` (0=PCM, 1=DSD) | Settings.System dar_enable / dar_option. **Not used by the v1 client** (see below) |
 | jumpToIndex | `value` (index) | playFromMediaId + CONTROLL_ACTION_OPTON extra |
 
 Success: 200 `{ "ok": true }`. Errors: see the table above.
+
+`setDar` (verified on-device 2026-12-19): writes to the non-public DAR keys in
+Settings.System are rejected for non-privileged apps (403
+`write_settings_rejected`) even with WRITE_SETTINGS granted, so DAR is
+display-only in v1. The client reads `dar` from the status and never sends
+`setDar`.
 
 ## GET /api/library/playlists
 `{ "playlists": [{ "id", "name", "trackCount", "containsCurrentTrack" }], "currentPlaylistId"? }`.
