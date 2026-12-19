@@ -540,3 +540,22 @@ body {
 .update-banner-btn:hover:not(:disabled) { background: var(--ak-red-hover); }
 .update-banner-btn:active:not(:disabled) { transform: scale(0.97); }
 .update-banner-btn:disabled { opacity: 0.6; cursor: default; }
+
+/* Windowed mode (Linux decorated window) */
+body.windowed {
+  background: #090b10;
+  margin: 0;
+}
+
+body.windowed .popover {
+  width: 100%;
+  height: 100%;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  margin: 0;
+}
+
+body.windowed .popover-footer {
+  margin-top: auto;
+}

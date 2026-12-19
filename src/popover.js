@@ -1,6 +1,10 @@
 (function () {
   const { invoke } = window.__TAURI__.core;
-  const { listen } = window.__TAURI__.event;
+  const { listen, emit } = window.__TAURI__.event;
+  const windowLabel = window.__TAURI__.window.getCurrentWindow().label;
+  if (windowLabel !== 'popover') {
+    document.body.classList.add('windowed');
+  }
 
   const $ = (id) => document.getElementById(id);
   const els = {
@@ -296,15 +300,25 @@
     const previous = optimistic[key];
     optimistic[key] = !previous;
     paintToggles();
+    emit('akr://toggle-guess', { key, value: optimistic[key], device: toggleDevice }).catch(() => {});
     control(key).then((ok) => {
       if (!ok) {
         optimistic[key] = previous;
         paintToggles();
+        emit('akr://toggle-guess', { key, value: optimistic[key], device: toggleDevice }).catch(() => {});
       }
     });
   }
   els.btnShuffle.addEventListener('click', () => sendToggle('shuffle'));
   els.btnRepeat.addEventListener('click', () => sendToggle('repeat'));
+
+  listen('akr://toggle-guess', (e) => {
+    const p = e && e.payload;
+    if (!p || p.device !== toggleDevice) return;
+    if (p.key !== 'shuffle' && p.key !== 'repeat') return;
+    optimistic[p.key] = p.value;
+    paintToggles();
+  }).catch((e) => console.warn(e));
 
   const openSettings = () => invoke('open_settings').catch(() => {});
   $('btn-settings').addEventListener('click', openSettings);
@@ -314,7 +328,9 @@
   });
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') invoke('hide_popover').catch(() => {});
+    if (e.key === 'Escape' && windowLabel === 'popover') {
+      invoke('hide_popover').catch(() => {});
+    }
   });
 
   /* ------------------------- slider dragging ------------------------- */

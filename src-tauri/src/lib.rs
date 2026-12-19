@@ -179,6 +179,13 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         ],
     )?;
 
+    #[cfg(target_os = "linux")]
+    {
+        let window_item =
+            MenuItem::with_id(app, "open_window", "ウィンドウで開く", true, None::<&str>)?;
+        menu.insert(&window_item, 1)?;
+    }
+
     if let Some(core) = app.try_state::<Arc<Core>>() {
         if let Ok(mut guard) = core.tray_items.lock() {
             *guard = Some(TrayItems {
@@ -197,6 +204,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open_popover" => show_popover(app),
+            #[cfg(target_os = "linux")]
+            "open_window" => show_now_playing(app),
             "toggle" => spawn_control(app, "toggle"),
             "next" => spawn_control(app, "next"),
             "prev" => spawn_control(app, "prev"),
@@ -280,6 +289,36 @@ pub fn show_popover(app: &AppHandle) {
 pub fn hide_popover(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("popover") {
         let _ = win.hide();
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn show_now_playing(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("now-playing") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        return;
+    }
+    match tauri::WebviewWindowBuilder::new(
+        app,
+        "now-playing",
+        tauri::WebviewUrl::App("index.html".into()),
+    )
+    .title("AKRemote")
+    .inner_size(360.0, 692.0)
+    .resizable(false)
+    .decorations(true)
+    .skip_taskbar(false)
+    .transparent(false)
+    .always_on_top(false)
+    .visible(true)
+    .build()
+    {
+        Ok(win) => {
+            let _ = win.set_focus();
+        }
+        Err(e) => eprintln!("[akremote] now-playing window: {e}"),
     }
 }
 
