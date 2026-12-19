@@ -4,7 +4,10 @@ for the AKScrobble RemoteServer, so the Tauri client can be developed and
 demoed without the real SP3000 build.
 
 Usage:
-    python3 stub_server.py [port]          # default 8765
+    python3 stub_server.py [port] [--host ADDR] [--server-shape]
+    # default 127.0.0.1:8765; use --host 0.0.0.0 only for a trusted LAN
+    # --server-shape mimics RemoteServer (int state, {current,max} volume,
+    # positionMs/enabled/option/index control fields)
 
 Pairing token: dev-token  (sent as the X-AKRemote-Token header)
 
@@ -15,6 +18,7 @@ Endpoints mirror the real API:
     POST /api/control  logs the body and mutates the stub playback state
 """
 
+import argparse
 import json
 import struct
 import sys
@@ -76,7 +80,7 @@ class Playback:
     def status(self):
         with self.lock:
             t = TRACKS[self.track_idx]
-            return {
+            doc = {
                 "state": "playing" if self.playing else "paused",
                 "title": t["title"],
                 "artist": t["artist"],
@@ -94,9 +98,19 @@ class Playback:
                 "shuffle": self.shuffle,
                 "repeat": self.repeat,
             }
+            if SERVER_SHAPE:
+                doc["state"] = 3 if self.playing else 2
+                doc["volume"] = {"current": self.volume, "max": 150}
+                del doc["shuffle"], doc["repeat"]
+            return doc
 
     def control(self, body):
         action = body.get("action")
+        if SERVER_SHAPE:
+            names = {"positionMs": "value", "enabled": "darEnabled", "option": "darOption"}
+            body = {names[k]: v for k, v in body.items() if k in names} | {
+                k: v for k, v in body.items() if k in ("action", "value" if action == "setVolume" else "index")
+            }
         with self.lock:
             if action == "play":
                 self.freeze()
@@ -132,6 +146,7 @@ class Playback:
         return {"ok": True, "action": action}
 
 
+SERVER_SHAPE = False
 PLAYBACK = Playback()
 
 
@@ -236,9 +251,16 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
-    server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
-    print(f"[stub] AKRemote stub server on http://0.0.0.0:{port}")
+    global SERVER_SHAPE
+    parser = argparse.ArgumentParser(description="AKRemote stub server (development only)")
+    parser.add_argument("port", nargs="?", type=int, default=8765)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--server-shape", action="store_true")
+    args = parser.parse_args()
+    SERVER_SHAPE = args.server_shape
+    port = args.port
+    server = ThreadingHTTPServer((args.host, port), Handler)
+    print(f"[stub] AKRemote stub server on http://{args.host}:{port}")
     print(f"[stub] pairing token: {TOKEN}  (header: X-AKRemote-Token)")
     print("[stub] point AKRemote's manual address at this host and port.")
     try:
