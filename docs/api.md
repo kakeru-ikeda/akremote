@@ -72,15 +72,19 @@ long-term token. No token header.
   "volumeMax": 150,                     // or null
   "battery": { "level": 73, "charging": false },     // or null
   "dar": { "enabled": true, "option": 1 },           // or null; 0 = PCM, 1 = DSD
+  "shuffleMode": 1,                     // 0=off, 1=on, null=unknown
+  "repeatMode": 2,                      // 0=off, 2=all, 1=one, null=unknown
   "format": { "codec": "FLAC", "sampleRate": 96000, "bitDepth": 24 },
                                         // null unless AKMusic; bitDepth may be null
   "serverTimeMs": 1797662400000
 }
 ```
 
-Text fields may be null. Shuffle / repeat state is not reported (not observable
-on AKMusic). Clients interpolate the position from `positionMs` + `speed`,
-counting from when they received it.
+Text fields may be null. `shuffleMode` is `0`=off, `1`=on; `repeatMode` is
+`0`=off, `2`=all, `1`=one; `null` means the server could not read it (and
+both fields are absent on older servers, which clients must treat as unknown).
+Clients interpolate the position from `positionMs` + `speed`, counting from
+when they received it.
 
 ## GET /api/art
 Current track artwork (image/jpeg), 404 `no_art` when none.
@@ -97,11 +101,12 @@ Body: `{ "action": ..., ... }`
 | play / pause / next / prev | — | transport |
 | seek | `value` (ms) | absolute seek |
 | setVolume | `value` (0–`volumeMax`) | AudioManager STREAM_MUSIC |
-| shuffle / repeat | — | AKMusic custom actions (state not observable) |
+| shuffle | optional `value` (`0` \| `1`) | SET shuffle mode; without `value`, cycles from the real current state |
+| repeat | optional `value` (`0` \| `1` \| `2`) | SET repeat mode (`0`=off, `2`=all, `1`=one); without `value`, cycles from the real current state (`0` → `2` → `1` → `0`) |
 | setDar | `darEnabled` (bool) and/or `darOption` (0=PCM, 1=DSD) | Settings.System dar_enable / dar_option. **Not used by the v1 client** (see below) |
 | jumpToIndex | `value` (index) | playFromMediaId + CONTROLL_ACTION_OPTON extra |
 
-Success: 200 `{ "ok": true }`. Errors: see the table above.
+Success: 200 `{ "ok": true }`. Errors: see the table above (an invalid `value` returns 400 `invalid_value`).
 
 `setDar` (verified on-device 2026-12-19): writes to the non-public DAR keys in
 Settings.System are rejected for non-privileged apps (403

@@ -497,6 +497,22 @@ mod tests {
     }
 
     #[test]
+    fn control_bodies_pass_value_for_shuffle_and_repeat() {
+        assert_eq!(
+            control_body("shuffle", Some(json!({ "value": 1 }))).unwrap(),
+            json!({ "action": "shuffle", "value": 1 })
+        );
+        assert_eq!(
+            control_body("repeat", Some(json!({ "value": 2 }))).unwrap(),
+            json!({ "action": "repeat", "value": 2 })
+        );
+        assert_eq!(
+            control_body("repeat", None).unwrap(),
+            json!({ "action": "repeat" })
+        );
+    }
+
+    #[test]
     fn pairing_code_accepts_grouped_digits_only() {
         assert_eq!(normalize_code(" 482 916 ").as_deref(), Some("482916"));
         for bad in ["", "48291", "4829160", "48291a", "４８２９１６"] {

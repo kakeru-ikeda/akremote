@@ -344,10 +344,23 @@ body {
 .ctrl-btn:hover { background: var(--surface-hover); }
 .ctrl-btn:active { transform: scale(0.92); }
 
-.ctrl-toggle { width: 36px; height: 36px; color: #6b6f78; }
+.ctrl-toggle { position: relative; width: 36px; height: 36px; color: #6b6f78; }
 .ctrl-toggle:hover { color: #9ea3ad; }
 .ctrl-toggle.is-active { color: var(--ak-red); }
 .ctrl-toggle.is-active:hover { color: var(--ak-red-hover); background: rgba(224, 36, 60, 0.10); }
+.ctrl-toggle.is-unknown { opacity: 0.5; }
+.repeat-badge {
+  display: none;
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  color: currentColor;
+  pointer-events: none;
+}
+.ctrl-toggle.is-repeat-one .repeat-badge { display: block; }
 
 .ctrl-skip { width: 40px; height: 40px; color: var(--text-primary); }
 .ctrl-play { width: 56px; height: 56px; color: var(--text-primary); }

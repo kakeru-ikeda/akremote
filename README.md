@@ -16,7 +16,8 @@ notification-access permission is needed.
 - Library & playlist browsing (MediaStore), volume (0–150)
 - DAR state display, including the PCM (352.8/384kHz) / DSD mode (read-only:
   Android rejects DAR writes from non-privileged apps)
-- Shuffle / repeat toggles (send-only; state is not observable from the session)
+- Shuffle / repeat toggles (show the state reported by the player; repeat-one
+  shown with a "1" badge, unknown shown dimmed)
 
 Out of scope (no entry point exists on the firmware): switching the playback
 context (playlist) remotely, starting an out-of-context track, queue display.

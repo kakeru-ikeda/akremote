@@ -69,8 +69,8 @@ class Playback:
         self.base_at = time.monotonic()
         self.volume = 92
         self.dar = {"enabled": True, "option": 1}
-        self.shuffle = False
-        self.repeat = False
+        self.shuffle_mode = 0
+        self.repeat_mode = 0
 
     def position_ms(self):
         if self.playing:
@@ -103,9 +103,11 @@ class Playback:
                 "volumeMax": VOLUME_MAX,
                 "battery": {"level": 73, "charging": False},
                 "dar": dict(self.dar),
+                "shuffleMode": self.shuffle_mode,
+                "repeatMode": self.repeat_mode,
                 "format": dict(t["format"]),
             }
-            return doc  # no shuffle/repeat: not observable on AKMusic
+            return doc
 
     def control(self, body):
         action = body.get("action")
@@ -130,9 +132,21 @@ class Playback:
             elif action == "setVolume":
                 self.volume = max(0, min(VOLUME_MAX, int(body.get("value", self.volume))))
             elif action == "shuffle":
-                self.shuffle = not self.shuffle
+                if "value" in body:
+                    val = body["value"]
+                    if isinstance(val, bool) or not isinstance(val, int) or val not in (0, 1):
+                        return {"error": "invalid_value"}
+                    self.shuffle_mode = val
+                else:
+                    self.shuffle_mode = 1 - self.shuffle_mode
             elif action == "repeat":
-                self.repeat = not self.repeat
+                if "value" in body:
+                    val = body["value"]
+                    if isinstance(val, bool) or not isinstance(val, int) or val not in (0, 1, 2):
+                        return {"error": "invalid_value"}
+                    self.repeat_mode = val
+                else:
+                    self.repeat_mode = {0: 2, 2: 1, 1: 0}.get(self.repeat_mode, 0)
             elif action == "setDar":
                 if "darEnabled" in body:
                     self.dar["enabled"] = bool(body["darEnabled"])
@@ -274,7 +288,8 @@ class Handler(BaseHTTPRequestHandler):
         if body is None:
             return
         print(f"[stub] POST /api/control {body}", flush=True)
-        self._send_json(200, PLAYBACK.control(body))
+        res = PLAYBACK.control(body)
+        self._send_json(400 if "error" in res else 200, res)
 
 
 def main():

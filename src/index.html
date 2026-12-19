@@ -71,13 +71,14 @@
 
       <!-- Transport: Repeat | Prev | Play/Pause | Next | Shuffle -->
       <div class="controls-row">
-        <button class="ctrl-btn ctrl-toggle" id="btn-repeat" type="button" title="リピート：オフ" aria-label="リピート" aria-pressed="false">
+        <button class="ctrl-btn ctrl-toggle is-unknown" id="btn-repeat" type="button" title="リピート（状態不明）" aria-label="リピート" aria-pressed="mixed">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="17 2.5 21 6.5 17 10.5"></polyline>
             <path d="M3 11V9a2.5 2.5 0 0 1 2.5-2.5H21"></path>
             <polyline points="7 21.5 3 17.5 7 13.5"></polyline>
             <path d="M21 13v2a2.5 2.5 0 0 1-2.5 2.5H3"></path>
           </svg>
+          <span class="repeat-badge" aria-hidden="true">1</span>
         </button>
 
         <button class="ctrl-btn ctrl-skip" id="btn-prev" type="button" title="前へ" aria-label="前へ">
@@ -104,7 +105,7 @@
           </svg>
         </button>
 
-        <button class="ctrl-btn ctrl-toggle" id="btn-shuffle" type="button" title="シャッフル：オフ" aria-label="シャッフル" aria-pressed="false">
+        <button class="ctrl-btn ctrl-toggle is-unknown" id="btn-shuffle" type="button" title="シャッフル（状態不明）" aria-label="シャッフル" aria-pressed="mixed">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="17 3 21 7 17 11"></polyline>
             <path d="M3 17h4.5c2.2 0 3.4-1.5 4.5-5s2.3-5 4.5-5H21"></path>
