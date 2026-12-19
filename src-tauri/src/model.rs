@@ -7,7 +7,7 @@ use serde_json::Value;
 pub struct DeviceInfo {
     /// Stable identity: mDNS full name, or "manual" for hand-entered targets.
     pub id: String,
-    /// Display name, e.g. "SP3000".
+    /// Display name of the player.
     pub name: String,
     pub host: String,
     pub port: u16,
@@ -28,15 +28,27 @@ impl DeviceInfo {
     pub fn same_endpoint(&self, other: &DeviceInfo) -> bool {
         self.host == other.host && self.port == other.port
     }
+}
 
-    /// The mDNS instance name is the app ("AKScrobble"), not the player.
-    pub fn display_name(&self) -> String {
-        if self.name.starts_with("AKScrobble") {
-            "SP3000".to_string()
-        } else {
-            self.name.clone()
-        }
+pub const GENERIC_DEVICE_NAME: &str = "プレイヤー";
+
+/// Resolve the player display name from `/api/status` and `DeviceInfo`:
+/// `status["deviceName"]` > `status["deviceModel"]` > `device.name` > `GENERIC_DEVICE_NAME`.
+/// Empty/whitespace-only and non-string JSON values are ignored; the returned string is trimmed.
+pub fn resolve_display_name(status: &Value, device: &DeviceInfo) -> String {
+    let from_status = ["deviceName", "deviceModel"]
+        .into_iter()
+        .filter_map(|k| status.get(k).and_then(Value::as_str))
+        .map(str::trim)
+        .find(|s| !s.is_empty());
+    if let Some(s) = from_status {
+        return s.to_string();
     }
+    let from_device = device.name.trim();
+    if !from_device.is_empty() {
+        return from_device.to_string();
+    }
+    GENERIC_DEVICE_NAME.to_string()
 }
 
 /// Everything the UI needs in one push. `status` is the raw /api/status JSON
@@ -75,4 +87,60 @@ pub fn now_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn make_device(name: &str) -> DeviceInfo {
+        DeviceInfo {
+            id: "test".to_string(),
+            name: name.to_string(),
+            host: "127.0.0.1".to_string(),
+            port: 8765,
+            discovered: true,
+        }
+    }
+
+    #[test]
+    fn resolve_display_name_prefers_device_name() {
+        let status = json!({ "deviceName": "  My PD10  ", "deviceModel": "PD10" });
+        let dev = make_device("Player X");
+        assert_eq!(resolve_display_name(&status, &dev), "My PD10");
+    }
+
+    #[test]
+    fn resolve_display_name_falls_back_to_device_model() {
+        let dev = make_device("Player X");
+        assert_eq!(
+            resolve_display_name(&json!({ "deviceModel": "PD10" }), &dev),
+            "PD10"
+        );
+        assert_eq!(
+            resolve_display_name(&json!({ "deviceName": "   ", "deviceModel": " PD10 " }), &dev),
+            "PD10"
+        );
+        assert_eq!(
+            resolve_display_name(&json!({ "deviceName": 123, "deviceModel": "PD10" }), &dev),
+            "PD10"
+        );
+    }
+
+    #[test]
+    fn resolve_display_name_falls_back_to_device_info_name() {
+        let dev = make_device("  Player X  ");
+        assert_eq!(resolve_display_name(&json!({}), &dev), "Player X");
+        assert_eq!(
+            resolve_display_name(&json!({ "deviceName": "", "deviceModel": "  " }), &dev),
+            "Player X"
+        );
+    }
+
+    #[test]
+    fn resolve_display_name_falls_back_to_generic() {
+        let dev = make_device("   ");
+        assert_eq!(resolve_display_name(&json!({}), &dev), GENERIC_DEVICE_NAME);
+    }
 }

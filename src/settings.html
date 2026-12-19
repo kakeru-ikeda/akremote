@@ -11,21 +11,22 @@
     <h1>AKRemote 設定</h1>
 
     <section>
-      <h2>検出された SP3000</h2>
+      <h2>検出されたプレイヤー</h2>
       <div id="device-list" class="device-list">
-        <p class="hint" id="device-empty">mDNS で検索中… 同じネットワークの SP3000 がここに出ます。</p>
+        <p class="hint" id="device-empty">mDNS で検索中… 同じネットワークのプレイヤーがここに出ます。</p>
+        <p class="hint" id="lan-hint" hidden>macOS で端末が見つからない場合は、ローカルネットワーク許可を確認してください（システム設定 → プライバシーとセキュリティ → ローカルネットワーク → AKRemote をオン）。</p>
       </div>
     </section>
 
     <form id="pair-form" novalidate>
       <h2>ペアリング</h2>
-      <p class="target" id="pair-target">上の一覧から SP3000 を選んでください。</p>
+      <p class="target" id="pair-target">上の一覧からプレイヤーを選んでください。</p>
       <div class="code-row">
         <input id="in-code" class="code-input" type="text" inputmode="numeric" maxlength="7" placeholder="000 000" aria-label="6桁のペアリングコード" autocomplete="off" spellcheck="false">
         <button id="btn-pair" class="btn btn-primary" type="submit">ペアリング</button>
       </div>
       <p class="pair-note" id="pair-note" role="status" aria-live="polite"></p>
-      <p class="hint">コードは SP3000 の AKScrobble → Remote settings に表示されます（10分で更新）。</p>
+      <p class="hint">コードはプレイヤーの AKScrobble → Remote settings に表示されます（10分で更新）。</p>
     </form>
 
     <details class="advanced">

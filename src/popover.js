@@ -1,6 +1,10 @@
 (function () {
   const { invoke } = window.__TAURI__.core;
-  const { listen } = window.__TAURI__.event;
+  const { listen, emit } = window.__TAURI__.event;
+  const windowLabel = window.__TAURI__.window.getCurrentWindow().label;
+  if (windowLabel !== 'popover') {
+    document.body.classList.add('windowed');
+  }
 
   const $ = (id) => document.getElementById(id);
   const els = {
@@ -31,14 +35,16 @@
     volFill: $('volume-fill'),
     volReadout: $('volume-readout'),
     playerName: document.querySelector('#view-connected .player-name span'),
-    disconnectedDesc: document.querySelector('.disconnected-desc'),
+    disconnectedStatus: $('disconnected-status'),
+    disconnectedTitle: $('disconnected-title'),
+    disconnectedDesc: $('disconnected-desc'),
     updateBanner: $('update-banner'),
     updateBannerText: $('update-banner-text'),
     btnInstallUpdate: $('btn-install-update'),
   };
-  const defaultDisconnectedDesc = els.disconnectedDesc.textContent;
 
   /* ------------------------------ state ------------------------------ */
+  let currentSnap = null;
   let status = null;          // last /api/status JSON
   let basePosMs = 0;          // position at last status
   let baseAtMs = 0;           // performance.now() at last status
@@ -183,6 +189,8 @@
   }
 
   function render(snap) {
+    currentSnap = snap;
+    const name = (snap && snap.deviceName) || 'プレイヤー';
     const connected = !!(snap && snap.connected && snap.status);
     els.viewConnected.hidden = !connected;
     els.viewDisconnected.hidden = connected;
@@ -190,9 +198,11 @@
       // Drop everything learned from the dead session.
       status = null;
       optimistic.shuffle = optimistic.repeat = null;
+      els.disconnectedStatus.textContent = `${name} 未接続`;
+      els.disconnectedTitle.textContent = `${name}が見つかりません`;
       els.disconnectedDesc.textContent = snap && snap.error === 'unauthorized'
         ? 'ペアリングが無効です。設定からもう一度ペアリングしてください。'
-        : defaultDisconnectedDesc;
+        : `同じホームネットワーク上に接続されていることを確認してください。設定から${name}を選び、6桁のコードでペアリングします。`;
       return;
     }
     if (snap.deviceName !== toggleDevice) {
@@ -209,7 +219,7 @@
     baseAtMs = performance.now() - Math.max(0, Date.now() - (snap.receivedAtMs || Date.now()));
     speed = typeof st.speed === 'number' ? st.speed : playing ? 1 : 0;
 
-    els.hdrDevice.textContent = `${snap.deviceName || 'SP3000'} 接続中`;
+    els.hdrDevice.textContent = `${name} 接続中`;
     els.title.textContent = st.title || '—';
     paintMarquee(st);
     paintBattery(st);
@@ -256,11 +266,12 @@
 
   /* ---------------------------- controls ----------------------------- */
   function showError(code) {
+    const name = (currentSnap && currentSnap.deviceName) || 'プレイヤー';
     const message = {
       not_connected: '未接続です',
       player_unavailable: 'プレイヤー未接続',
-      write_settings_not_granted: 'DAR: SP3000 側の設定変更許可が必要',
-      write_settings_rejected: 'DAR: SP3000 が変更を拒否',
+      write_settings_not_granted: `DAR: ${name} 側の設定変更許可が必要`,
+      write_settings_rejected: `DAR: ${name} が変更を拒否`,
       volume_not_permitted: '音量変更が許可されていません',
       audio_unavailable: '音量を操作できません',
     }[code] || '操作に失敗しました';
@@ -289,15 +300,25 @@
     const previous = optimistic[key];
     optimistic[key] = !previous;
     paintToggles();
+    emit('akr://toggle-guess', { key, value: optimistic[key], device: toggleDevice }).catch(() => {});
     control(key).then((ok) => {
       if (!ok) {
         optimistic[key] = previous;
         paintToggles();
+        emit('akr://toggle-guess', { key, value: optimistic[key], device: toggleDevice }).catch(() => {});
       }
     });
   }
   els.btnShuffle.addEventListener('click', () => sendToggle('shuffle'));
   els.btnRepeat.addEventListener('click', () => sendToggle('repeat'));
+
+  listen('akr://toggle-guess', (e) => {
+    const p = e && e.payload;
+    if (!p || p.device !== toggleDevice) return;
+    if (p.key !== 'shuffle' && p.key !== 'repeat') return;
+    optimistic[p.key] = p.value;
+    paintToggles();
+  }).catch((e) => console.warn(e));
 
   const openSettings = () => invoke('open_settings').catch(() => {});
   $('btn-settings').addEventListener('click', openSettings);
@@ -307,7 +328,9 @@
   });
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') invoke('hide_popover').catch(() => {});
+    if (e.key === 'Escape' && windowLabel === 'popover') {
+      invoke('hide_popover').catch(() => {});
+    }
   });
 
   /* ------------------------- slider dragging ------------------------- */

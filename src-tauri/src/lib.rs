@@ -83,13 +83,16 @@ pub fn sync_tray(app: &AppHandle, snap: &Snapshot) {
         return;
     };
 
+    let device = snap
+        .device_name
+        .as_deref()
+        .unwrap_or(crate::model::GENERIC_DEVICE_NAME);
     let (icon, tooltip, status_text, toggle_text) = if snap.connected {
         match snap.status.as_ref() {
             Some(st) => {
                 let playing = status_is_playing(st);
                 let title = status_str(st, "title").unwrap_or("—");
                 let artist = status_str(st, "artist").unwrap_or("");
-                let device = snap.device_name.as_deref().unwrap_or("SP3000");
                 (
                     if playing { ICON_PLAYING } else { ICON_PAUSED },
                     format!("AKRemote — {title} / {artist}"),
@@ -100,7 +103,7 @@ pub fn sync_tray(app: &AppHandle, snap: &Snapshot) {
             None => (
                 ICON_PAUSED,
                 "AKRemote".to_string(),
-                "SP3000: 接続中".to_string(),
+                format!("{device}: 接続中"),
                 "再生・一時停止".to_string(),
             ),
         }
@@ -108,7 +111,7 @@ pub fn sync_tray(app: &AppHandle, snap: &Snapshot) {
         (
             ICON_OFFLINE,
             "AKRemote — 未接続".to_string(),
-            "SP3000: 未接続".to_string(),
+            format!("{device}: 未接続"),
             "再生・一時停止".to_string(),
         )
     };
@@ -148,7 +151,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let toggle_item = MenuItem::with_id(app, "toggle", "再生・一時停止", true, None::<&str>)?;
     let next_item = MenuItem::with_id(app, "next", "次へ", true, None::<&str>)?;
     let prev_item = MenuItem::with_id(app, "prev", "前へ", true, None::<&str>)?;
-    let status_item = MenuItem::with_id(app, "status", "SP3000: 未接続", false, None::<&str>)?;
+    let status_item = MenuItem::with_id(app, "status", "プレイヤー: 未接続", false, None::<&str>)?;
     let settings_item = MenuItem::with_id(app, "settings", "設定", true, None::<&str>)?;
     let check_update_item =
         MenuItem::with_id(app, "check_update", "アップデートを確認", true, None::<&str>)?;
@@ -176,6 +179,13 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         ],
     )?;
 
+    #[cfg(target_os = "linux")]
+    {
+        let window_item =
+            MenuItem::with_id(app, "open_window", "ウィンドウで開く", true, None::<&str>)?;
+        menu.insert(&window_item, 1)?;
+    }
+
     if let Some(core) = app.try_state::<Arc<Core>>() {
         if let Ok(mut guard) = core.tray_items.lock() {
             *guard = Some(TrayItems {
@@ -194,6 +204,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open_popover" => show_popover(app),
+            #[cfg(target_os = "linux")]
+            "open_window" => show_now_playing(app),
             "toggle" => spawn_control(app, "toggle"),
             "next" => spawn_control(app, "next"),
             "prev" => spawn_control(app, "prev"),
@@ -277,6 +289,36 @@ pub fn show_popover(app: &AppHandle) {
 pub fn hide_popover(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("popover") {
         let _ = win.hide();
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn show_now_playing(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("now-playing") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        return;
+    }
+    match tauri::WebviewWindowBuilder::new(
+        app,
+        "now-playing",
+        tauri::WebviewUrl::App("index.html".into()),
+    )
+    .title("AKRemote")
+    .inner_size(360.0, 692.0)
+    .resizable(false)
+    .decorations(true)
+    .skip_taskbar(false)
+    .transparent(false)
+    .always_on_top(false)
+    .visible(true)
+    .build()
+    {
+        Ok(win) => {
+            let _ = win.set_focus();
+        }
+        Err(e) => eprintln!("[akremote] now-playing window: {e}"),
     }
 }
 

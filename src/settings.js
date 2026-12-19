@@ -5,6 +5,7 @@
   const $ = (id) => document.getElementById(id);
   const listEl = $('device-list');
   const emptyEl = $('device-empty');
+  const lanHintEl = $('lan-hint');
   const hostEl = $('in-host');
   const portEl = $('in-port');
   const tokenEl = $('in-token');
@@ -15,8 +16,8 @@
   const targetEl = $('pair-target');
 
   const PAIR_ERRORS = {
-    invalid_code: 'コードが違うか期限切れです。SP3000 の画面のコードを確認して入力し直してください。',
-    unreachable: 'SP3000 に接続できません。電源・Wi-Fi・アドレスを確認してください。',
+    invalid_code: 'コードが違うか期限切れです。プレイヤーの画面のコードを確認して入力し直してください。',
+    unreachable: (name) => `${name} に接続できません。電源・Wi-Fi・アドレスを確認してください。`,
     unsupported: 'この AKScrobble はコードペアリングに未対応です。更新してください。',
     bad_code_format: '6桁の数字を入力してください。',
     bad_address: 'アドレスが正しくありません。',
@@ -27,6 +28,30 @@
   let devices = [];
   let selectedId = null; // mDNS id, or 'manual'
   let savedDevice = null;
+
+  const isMac = /^Mac/.test(navigator.platform || '');
+  let lanHintTimer = null;
+
+  function updateLanHint() {
+    if (!isMac) {
+      lanHintEl.hidden = true;
+      return;
+    }
+    if (devices.length > 0) {
+      if (lanHintTimer) {
+        clearTimeout(lanHintTimer);
+        lanHintTimer = null;
+      }
+      lanHintEl.hidden = true;
+      return;
+    }
+    if (!lanHintTimer && lanHintEl.hidden) {
+      lanHintTimer = setTimeout(() => {
+        lanHintTimer = null;
+        if (!devices.length) lanHintEl.hidden = false;
+      }, 10000);
+    }
+  }
 
   function renderDevices() {
     listEl.querySelectorAll('.device-item').forEach((n) => n.remove());
@@ -81,7 +106,7 @@
       devices.find((d) => d.id === selectedId) ||
       (savedDevice && savedDevice.discovered && savedDevice.id === selectedId ? savedDevice : null);
     if (discovered && discovered.host === at.host && discovered.port === at.port) return discovered;
-    return { id: 'manual', name: 'SP3000 (手動)', host: at.host, port: at.port, discovered: false };
+    return { id: 'manual', name: 'プレイヤー (手動)', host: at.host, port: at.port, discovered: false };
   }
 
   function renderTarget() {
@@ -93,7 +118,7 @@
     }
     targetEl.textContent = device
       ? `接続先: ${device.name}（${device.host}:${device.port}）`
-      : '上の一覧から SP3000 を選んでください。';
+      : '上の一覧からプレイヤーを選んでください。';
     pairBtn.disabled = pairing || !device || codeEl.value.replace(/\D/g, '').length !== 6;
   }
 
@@ -117,6 +142,7 @@
       codeEl.value = '';
       pairNote('');
       devices = await invoke('get_devices');
+      updateLanHint();
       renderDevices();
     } catch (e) {
       console.warn(e);
@@ -152,7 +178,9 @@
       await load(); // the manual form must not keep (and later save) the old token
       pairNote('ペアリングしました。接続します。');
     } catch (e) {
-      pairNote(PAIR_ERRORS[e] || 'ペアリングに失敗しました。', true);
+      const entry = PAIR_ERRORS[e];
+      const msg = typeof entry === 'function' ? entry(device.name || 'プレイヤー') : entry;
+      pairNote(msg || 'ペアリングに失敗しました。', true);
       codeEl.select();
     } finally {
       pairing = false;
@@ -191,6 +219,7 @@
 
   listen('akr://devices', (e) => {
     devices = e.payload || [];
+    updateLanHint();
     renderDevices();
   }).catch(() => {});
 

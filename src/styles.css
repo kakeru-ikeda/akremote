@@ -1,5 +1,5 @@
 :root {
-  /* AKMusic (SP3000) Design Language — from mock v5 */
+  /* AKMusic Design Language — from mock v5 */
   --ak-red: #e0243c;
   --ak-red-hover: #f0324a;
   --ak-red-glow: rgba(224, 36, 60, 0.34);
@@ -42,7 +42,7 @@ body {
 [hidden] { display: none !important; }
 
 /* ============================================================
-   Tray Popover (360px = 1/3 scale of SP3000's 1080w screen)
+   Tray Popover (360px = 1/3 scale of a 1080w player screen)
    ============================================================ */
 .popover {
   width: 360px;
@@ -540,3 +540,22 @@ body {
 .update-banner-btn:hover:not(:disabled) { background: var(--ak-red-hover); }
 .update-banner-btn:active:not(:disabled) { transform: scale(0.97); }
 .update-banner-btn:disabled { opacity: 0.6; cursor: default; }
+
+/* Windowed mode (Linux decorated window) */
+body.windowed {
+  background: #090b10;
+  margin: 0;
+}
+
+body.windowed .popover {
+  width: 100%;
+  height: 100%;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  margin: 0;
+}
+
+body.windowed .popover-footer {
+  margin-top: auto;
+}
