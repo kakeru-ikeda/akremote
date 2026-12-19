@@ -118,3 +118,18 @@ pub fn open_settings(app: AppHandle) -> Result<(), String> {
 pub fn hide_current_window(window: tauri::WebviewWindow) -> Result<(), String> {
     window.hide().map_err(|e| e.to_string())
 }
+
+#[tauri::command]
+pub async fn get_update_state(
+    state: State<'_, Arc<Core>>,
+) -> Result<crate::updater::UpdateState, String> {
+    Ok(state.update.snapshot().await)
+}
+
+#[tauri::command]
+pub async fn install_update(
+    app: AppHandle,
+    state: State<'_, Arc<Core>>,
+) -> Result<(), String> {
+    crate::updater::install_update(&app, &state).await
+}

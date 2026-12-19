@@ -1,0 +1,254 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to build and publish (for example v0.1.0)
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@v4
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  build:
+    needs: release-please
+    if: ${{ !cancelled() && (needs.release-please.outputs.release_created == 'true' || github.event_name == 'workflow_dispatch') }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - name: Set release metadata
+        id: meta
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.release-please.outputs.tag_name }}
+          DISPATCH_TAG: ${{ inputs.tag }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then TAG="$DISPATCH_TAG"; else TAG="$RELEASE_TAG"; fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "invalid release tag: expected vMAJOR.MINOR.PATCH" >&2
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev \
+            librsvg2-dev \
+            libayatana-appindicator3-dev \
+            patchelf \
+            libfuse2
+
+      - run: npm install
+
+      - name: Set version
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: node tools/release/set-version.mjs --version "$VERSION"
+
+      # The build job has no signing key, so `tauri build` must not create updater
+      # artifacts itself; the sign job signs the collected bundles instead.
+      - name: Build macOS bundles
+        if: matrix.os == 'macos-14'
+        run: npm run tauri build -- --bundles app,dmg --config tools/release/tauri.ci.conf.json
+
+      - name: Build Windows or Linux bundles
+        if: matrix.os != 'macos-14'
+        run: npm run tauri build -- --config tools/release/tauri.ci.conf.json
+
+      - name: Collect bundles
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/bundles
+          case "$RUNNER_OS" in
+            macOS)
+              COPYFILE_DISABLE=1 tar -czf "dist/bundles/AKRemote_${VERSION}_aarch64.app.tar.gz" -C src-tauri/target/release/bundle/macos AKRemote.app
+              cp src-tauri/target/release/bundle/dmg/*.dmg dist/bundles/
+              ;;
+            Windows)
+              cp src-tauri/target/release/bundle/nsis/*-setup.exe dist/bundles/
+              ;;
+            Linux)
+              cp src-tauri/target/release/bundle/appimage/*.AppImage dist/bundles/
+              ;;
+            *)
+              echo "Unsupported runner OS: $RUNNER_OS" >&2
+              exit 1
+              ;;
+          esac
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundle-${{ matrix.os }}
+          path: dist/bundles/*
+          if-no-files-found: error
+
+  sign:
+    needs: [release-please, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - name: Set release metadata
+        id: meta
+        env:
+          RELEASE_TAG: ${{ needs.release-please.outputs.tag_name }}
+          DISPATCH_TAG: ${{ inputs.tag }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then TAG="$DISPATCH_TAG"; else TAG="$RELEASE_TAG"; fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "invalid release tag: expected vMAJOR.MINOR.PATCH" >&2
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - run: npm install
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bundle-*
+          path: dist/release
+          merge-multiple: true
+
+      - uses: tsuki-neko-com/workflows/actions/nyanstall-key@v1
+        id: key
+        with:
+          app: akremote
+          purpose: tauri-minisign
+          out-dir: ${{ runner.temp }}/akremote-updater-key
+          api-token: ${{ secrets.NYANSTALL_CF_API_TOKEN }}
+          account-id: ${{ secrets.NYANSTALL_CF_ACCOUNT_ID }}
+          age-identity: ${{ secrets.NYANSTALL_AGE_IDENTITY }}
+
+      - name: Sign updater installers
+        env:
+          KEY_DIR: ${{ steps.key.outputs.dir }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          password="$(sed -n 's/^TAURI_SIGNING_PRIVATE_KEY_PASSWORD=//p' "$KEY_DIR/signing.env")"
+          shopt -s nullglob
+          files=(dist/release/*.app.tar.gz dist/release/*-setup.exe dist/release/*.AppImage)
+          if (( ${#files[@]} == 0 )); then
+            echo "No updater installers found" >&2
+            exit 1
+          fi
+          for file in "${files[@]}"; do
+            TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$password" ./node_modules/.bin/tauri signer sign -f "$KEY_DIR/updater.key" --app-version "$VERSION" "$file"
+          done
+
+      - name: Remove signing key
+        if: always()
+        env:
+          KEY_DIR: ${{ steps.key.outputs.dir }}
+        run: |
+          if [[ -n "${KEY_DIR:-}" ]]; then rm -rf "$KEY_DIR"; fi
+
+      - name: Verify updater signatures
+        run: node tools/release/verify-updater-signature.mjs --config src-tauri/tauri.conf.json dist/release/*.app.tar.gz dist/release/*-setup.exe dist/release/*.AppImage
+
+      - name: Create update server manifest
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: node tools/release/make-nyanstall-artifacts.mjs --dir dist/release --app akremote --version "$VERSION" --require windows/x86_64/nsis,linux/x86_64/appimage,darwin/aarch64/app_tar_gz --out dist/release/nyanstall-artifacts.json
+
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
+          fi
+          shopt -s nullglob
+          files=(
+            dist/release/*.app.tar.gz
+            dist/release/*.dmg
+            dist/release/*-setup.exe
+            dist/release/*.AppImage
+            dist/release/*.sig
+            dist/release/nyanstall-artifacts.json
+          )
+          gh release upload "$TAG" "${files[@]}" --clobber
+
+  publish:
+    needs: sign
+    if: ${{ !cancelled() && needs.sign.result == 'success' }}
+    permissions:
+      contents: read
+    uses: tsuki-neko-com/workflows/.github/workflows/nyanstall-publish.yml@v1
+    with:
+      app: akremote
+      tag: ${{ needs.sign.outputs.tag }}
+      mode: tauri
+    secrets:
+      NYANSTALL_CF_API_TOKEN: ${{ secrets.NYANSTALL_CF_API_TOKEN }}
+      NYANSTALL_CF_ACCOUNT_ID: ${{ secrets.NYANSTALL_CF_ACCOUNT_ID }}
+      NYANSTALL_ACCESS_CLIENT_ID: ${{ secrets.NYANSTALL_ACCESS_CLIENT_ID }}
+      NYANSTALL_ACCESS_CLIENT_SECRET: ${{ secrets.NYANSTALL_ACCESS_CLIENT_SECRET }}
