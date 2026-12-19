@@ -46,14 +46,12 @@ pub async fn run_discovery(app: AppHandle, core: Arc<Core>) {
                     .first()
                     .map(|ip| ip.to_string())
                     .unwrap_or_else(|| info.get_hostname().trim_end_matches('.').to_string());
-                // Instance name is the part before the service type; AKScrobble
-                // advertises the device model (e.g. "SP3000") there.
+                // The mDNS instance name is always the app name ("AKScrobble") and must not be used.
                 let fullname = info.get_fullname().to_string();
-                let name = fullname
-                    .split("._akscrobble")
-                    .next()
-                    .unwrap_or("SP3000")
-                    .to_string();
+                let name = txt_name(
+                    info.get_property_val_str("name"),
+                    info.get_property_val_str("model"),
+                );
                 let device = DeviceInfo {
                     id: fullname,
                     name,
@@ -83,4 +81,28 @@ async fn publish(app: &AppHandle, core: &Arc<Core>, found: &HashMap<String, Devi
     let _ = app.emit("akr://devices", &list);
     // A newly resolved device may be the one the config is waiting for.
     core.notify_changed();
+}
+
+fn txt_name(name: Option<&str>, model: Option<&str>) -> String {
+    [name, model]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| crate::model::GENERIC_DEVICE_NAME.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn txt_name_prefers_name_then_model_then_generic() {
+        assert_eq!(txt_name(Some(" My Player "), Some("PD10")), "My Player");
+        assert_eq!(txt_name(Some("  "), Some(" PD10 ")), "PD10");
+        assert_eq!(txt_name(None, Some("PD10")), "PD10");
+        assert_eq!(txt_name(None, None), crate::model::GENERIC_DEVICE_NAME);
+        assert_eq!(txt_name(Some(""), Some("  ")), crate::model::GENERIC_DEVICE_NAME);
+    }
 }

@@ -15,8 +15,8 @@
   const targetEl = $('pair-target');
 
   const PAIR_ERRORS = {
-    invalid_code: 'コードが違うか期限切れです。SP3000 の画面のコードを確認して入力し直してください。',
-    unreachable: 'SP3000 に接続できません。電源・Wi-Fi・アドレスを確認してください。',
+    invalid_code: 'コードが違うか期限切れです。プレイヤーの画面のコードを確認して入力し直してください。',
+    unreachable: (name) => `${name} に接続できません。電源・Wi-Fi・アドレスを確認してください。`,
     unsupported: 'この AKScrobble はコードペアリングに未対応です。更新してください。',
     bad_code_format: '6桁の数字を入力してください。',
     bad_address: 'アドレスが正しくありません。',
@@ -81,7 +81,7 @@
       devices.find((d) => d.id === selectedId) ||
       (savedDevice && savedDevice.discovered && savedDevice.id === selectedId ? savedDevice : null);
     if (discovered && discovered.host === at.host && discovered.port === at.port) return discovered;
-    return { id: 'manual', name: 'SP3000 (手動)', host: at.host, port: at.port, discovered: false };
+    return { id: 'manual', name: 'プレイヤー (手動)', host: at.host, port: at.port, discovered: false };
   }
 
   function renderTarget() {
@@ -93,7 +93,7 @@
     }
     targetEl.textContent = device
       ? `接続先: ${device.name}（${device.host}:${device.port}）`
-      : '上の一覧から SP3000 を選んでください。';
+      : '上の一覧からプレイヤーを選んでください。';
     pairBtn.disabled = pairing || !device || codeEl.value.replace(/\D/g, '').length !== 6;
   }
 
@@ -152,7 +152,9 @@
       await load(); // the manual form must not keep (and later save) the old token
       pairNote('ペアリングしました。接続します。');
     } catch (e) {
-      pairNote(PAIR_ERRORS[e] || 'ペアリングに失敗しました。', true);
+      const entry = PAIR_ERRORS[e];
+      const msg = typeof entry === 'function' ? entry(device.name || 'プレイヤー') : entry;
+      pairNote(msg || 'ペアリングに失敗しました。', true);
       codeEl.select();
     } finally {
       pairing = false;

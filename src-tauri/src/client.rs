@@ -319,7 +319,7 @@ async fn apply_status(
 
     let snap = Snapshot {
         connected: true,
-        device_name: Some(target.device.display_name()),
+        device_name: Some(crate::model::resolve_display_name(&status, &target.device)),
         status: Some(status),
         art_data_url: state.art_url.clone(),
         received_at_ms: state.position_at_ms,
