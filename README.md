@@ -23,7 +23,7 @@ context (playlist) remotely, starting an out-of-context track, queue display.
 ## Stack
 
 - Client: Tauri v2, identifier `club.sukisuki.akremote`
-- API: REST + SSE on the LAN, token pairing, mDNS discovery (`_akscrobble._tcp`)
+- API: REST + SSE on the LAN, 6-digit code pairing, mDNS discovery (`_akscrobble._tcp`)
 - Distribution & updates: Nyanstall (`https://nyanstall.sukisuki.club`),
   Tauri platform with minisign signatures
 
