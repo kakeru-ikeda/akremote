@@ -32,6 +32,9 @@
     volReadout: $('volume-readout'),
     playerName: document.querySelector('#view-connected .player-name span'),
     disconnectedDesc: document.querySelector('.disconnected-desc'),
+    updateBanner: $('update-banner'),
+    updateBannerText: $('update-banner-text'),
+    btnInstallUpdate: $('btn-install-update'),
   };
   const defaultDisconnectedDesc = els.disconnectedDesc.textContent;
 
@@ -382,6 +385,25 @@
     requestAnimationFrame(tick);
   })();
 
+  /* ---------------------------- updates ------------------------------ */
+  function renderUpdate(state) {
+    const phase = state && state.phase;
+    const version = state && state.version;
+    const show =
+      !!version &&
+      (phase === 'available' || phase === 'installing' || phase === 'error');
+    els.updateBanner.hidden = !show;
+    if (!show) return;
+    els.updateBannerText.textContent = `v${version} が利用可能`;
+    const installing = phase === 'installing';
+    els.btnInstallUpdate.disabled = installing;
+    els.btnInstallUpdate.textContent = installing ? 'インストール中…' : 'インストール';
+  }
+
+  els.btnInstallUpdate.addEventListener('click', () => {
+    invoke('install_update').catch((e) => console.warn('[akremote] install_update:', e));
+  });
+
   // Subscribe first, then read the current state, so no update falls between.
   let pushed = false;
   listen('akr://status', (e) => {
@@ -391,6 +413,17 @@
     .then(() => invoke('get_snapshot'))
     .then((snap) => {
       if (!pushed) render(snap);
+    })
+    .catch((e) => console.warn(e));
+
+  let updatePushed = false;
+  listen('akr://update', (e) => {
+    updatePushed = true;
+    renderUpdate(e.payload);
+  })
+    .then(() => invoke('get_update_state'))
+    .then((state) => {
+      if (!updatePushed) renderUpdate(state);
     })
     .catch((e) => console.warn(e));
 })();

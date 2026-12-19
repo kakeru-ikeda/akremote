@@ -4,6 +4,7 @@ mod config;
 mod discovery;
 mod model;
 mod sse;
+mod updater;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -30,6 +31,7 @@ static ICON_OFFLINE: &[u8] = include_bytes!("../icons/tray-offline.png");
 pub struct TrayItems {
     status_item: MenuItem<tauri::Wry>,
     toggle_item: MenuItem<tauri::Wry>,
+    pub check_update_item: MenuItem<tauri::Wry>,
 }
 
 pub struct Core {
@@ -47,7 +49,8 @@ pub struct Core {
     tray_state: std::sync::Mutex<Option<(bool, bool, String, String)>>,
     /// When the popover was last dismissed by losing focus.
     blur_hidden_at: std::sync::Mutex<Option<Instant>>,
-    tray_items: std::sync::Mutex<Option<TrayItems>>,
+    pub tray_items: std::sync::Mutex<Option<TrayItems>>,
+    pub update: updater::UpdateStore,
 }
 
 impl Core {
@@ -63,6 +66,7 @@ impl Core {
             tray_state: std::sync::Mutex::new(None),
             blur_hidden_at: std::sync::Mutex::new(None),
             tray_items: std::sync::Mutex::new(None),
+            update: updater::UpdateStore::new(),
         }
     }
 
@@ -146,6 +150,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let prev_item = MenuItem::with_id(app, "prev", "前へ", true, None::<&str>)?;
     let status_item = MenuItem::with_id(app, "status", "SP3000: 未接続", false, None::<&str>)?;
     let settings_item = MenuItem::with_id(app, "settings", "設定", true, None::<&str>)?;
+    let check_update_item =
+        MenuItem::with_id(app, "check_update", "アップデートを確認", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", "終了", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
@@ -164,6 +170,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             &status_item,
             &sep3,
             &settings_item,
+            &check_update_item,
             &sep4,
             &quit_item,
         ],
@@ -174,6 +181,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             *guard = Some(TrayItems {
                 status_item: status_item.clone(),
                 toggle_item: toggle_item.clone(),
+                check_update_item: check_update_item.clone(),
             });
         }
     }
@@ -190,6 +198,11 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             "next" => spawn_control(app, "next"),
             "prev" => spawn_control(app, "prev"),
             "settings" => show_settings(app),
+            "check_update" => {
+                if let Some(core) = app.try_state::<Arc<Core>>() {
+                    updater::handle_tray_click(app.clone(), core.inner().clone());
+                }
+            }
             "quit" => app.exit(0),
             _ => {}
         })
@@ -304,6 +317,8 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_popover(app);
         }))
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let config_dir = app.path().app_config_dir()?;
             let core = Arc::new(Core::new(ConfigStore::load(config_dir)));
@@ -313,7 +328,8 @@ pub fn run() {
 
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(discovery::run_discovery(handle.clone(), core.clone()));
-            tauri::async_runtime::spawn(client::run_client(handle, core));
+            tauri::async_runtime::spawn(client::run_client(handle.clone(), core.clone()));
+            updater::spawn_silent_check(handle, core);
 
             Ok(())
         })
@@ -348,6 +364,8 @@ pub fn run() {
             commands::hide_popover,
             commands::open_settings,
             commands::hide_current_window,
+            commands::get_update_state,
+            commands::install_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running AKRemote");
