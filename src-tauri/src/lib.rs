@@ -3,8 +3,10 @@ mod commands;
 mod config;
 mod discovery;
 mod model;
+mod sse;
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use config::ConfigStore;
 use model::{status_is_playing, status_str, DeviceInfo, Snapshot};
@@ -12,9 +14,9 @@ use tauri::{
     image::Image,
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
-    AppHandle, Manager, PhysicalPosition, WebviewWindow, WindowEvent,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent,
 };
-use tokio::sync::{Notify, RwLock};
+use tokio::sync::{watch, Notify, RwLock};
 
 #[cfg(not(target_os = "linux"))]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
@@ -34,7 +36,17 @@ pub struct Core {
     pub config: RwLock<ConfigStore>,
     pub snapshot: RwLock<Snapshot>,
     pub devices: RwLock<Vec<DeviceInfo>>,
-    pub reconnect_notify: Notify,
+    /// Bumped whenever config or discovery may change the connection target.
+    pub changed: watch::Sender<u64>,
+    /// Ask the live session to re-read /api/status.
+    pub refresh: Notify,
+    /// Device of the live session; `None` while disconnected.
+    pub target: RwLock<Option<client::Target>>,
+    pub http: reqwest::Client,
+    /// Last values pushed to the tray, to avoid redundant icon rewrites.
+    tray_state: std::sync::Mutex<Option<(bool, bool, String, String)>>,
+    /// When the popover was last dismissed by losing focus.
+    blur_hidden_at: std::sync::Mutex<Option<Instant>>,
     tray_items: std::sync::Mutex<Option<TrayItems>>,
 }
 
@@ -44,9 +56,18 @@ impl Core {
             config: RwLock::new(config),
             snapshot: RwLock::new(Snapshot::default()),
             devices: RwLock::new(Vec::new()),
-            reconnect_notify: Notify::new(),
+            changed: watch::Sender::new(0),
+            refresh: Notify::new(),
+            target: RwLock::new(None),
+            http: client::http_client(),
+            tray_state: std::sync::Mutex::new(None),
+            blur_hidden_at: std::sync::Mutex::new(None),
             tray_items: std::sync::Mutex::new(None),
         }
+    }
+
+    pub fn notify_changed(&self) {
+        self.changed.send_modify(|n| *n = n.wrapping_add(1));
     }
 }
 
@@ -87,6 +108,21 @@ pub fn sync_tray(app: &AppHandle, snap: &Snapshot) {
             "再生・一時停止".to_string(),
         )
     };
+
+    if let Some(core) = app.try_state::<Arc<Core>>() {
+        let next = (
+            snap.connected,
+            snap.status.as_ref().is_some_and(status_is_playing),
+            tooltip.clone(),
+            status_text.clone(),
+        );
+        if let Ok(mut last) = core.tray_state.lock() {
+            if last.as_ref() == Some(&next) {
+                return;
+            }
+            *last = Some(next);
+        }
+    }
 
     if let Ok(img) = Image::from_bytes(icon) {
         let _ = tray.set_icon(Some(img));
@@ -190,15 +226,25 @@ fn spawn_control(app: &AppHandle, action: &'static str) {
 /* --------------------------------- windows -------------------------------- */
 
 fn position_popover(win: &WebviewWindow) {
-    // Anchor near the tray: bottom-right of the primary monitor's work area
-    // (top-right would suit macOS menu bar; bottom-right is the safe common
-    // fallback and the only option on Linux, where no tray anchor exists).
+    // Fixed anchor near the tray: bottom-right for the Windows taskbar,
+    // top-right for the macOS menu bar and the GNOME top bar (DESIGN §8).
     if let Ok(Some(monitor)) = win.primary_monitor() {
         if let Ok(size) = win.outer_size() {
+            // A window that was never shown can report a zero / stub size on
+            // GTK, which would put it off-screen: clamp to the configured one.
+            let scale = win.scale_factor().unwrap_or(1.0);
+            let size = PhysicalSize::new(
+                size.width.max((360.0 * scale) as u32),
+                size.height.max((692.0 * scale) as u32),
+            );
             let mp = monitor.position();
             let ms = monitor.size();
             let x = mp.x + ms.width as i32 - size.width as i32 - 12;
-            let y = mp.y + ms.height as i32 - size.height as i32 - 48;
+            let y = if cfg!(windows) {
+                mp.y + ms.height as i32 - size.height as i32 - 48
+            } else {
+                mp.y + 40
+            };
             let _ = win.set_position(PhysicalPosition::new(
                 x.max(mp.x),
                 y.max(mp.y),
@@ -225,7 +271,13 @@ pub fn hide_popover(app: &AppHandle) {
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 fn toggle_popover(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("popover") {
-        if win.is_visible().unwrap_or(false) {
+        // Clicking the tray icon first blurs (and hides) the popover; without
+        // this check the same click would immediately reopen it.
+        let just_blurred = app
+            .try_state::<Arc<Core>>()
+            .and_then(|core| core.blur_hidden_at.lock().ok().and_then(|t| *t))
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(400));
+        if win.is_visible().unwrap_or(false) || just_blurred {
             let _ = win.hide();
         } else {
             show_popover(app);
@@ -235,6 +287,10 @@ fn toggle_popover(app: &AppHandle) {
 
 pub fn show_settings(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("settings") {
+        // Reload the form from the saved config each time it is reopened.
+        if !win.is_visible().unwrap_or(false) {
+            let _ = app.emit("akr://settings-shown", ());
+        }
         let _ = win.show();
         let _ = win.set_focus();
     }
@@ -270,6 +326,11 @@ pub fn run() {
                 }
                 // Popover dismisses when it loses focus.
                 WindowEvent::Focused(false) if window.label() == "popover" => {
+                    if let Some(core) = window.try_state::<Arc<Core>>() {
+                        if let Ok(mut at) = core.blur_hidden_at.lock() {
+                            *at = Some(Instant::now());
+                        }
+                    }
                     let _ = window.hide();
                 }
                 _ => {}
@@ -280,6 +341,7 @@ pub fn run() {
             commands::get_devices,
             commands::get_config,
             commands::save_config,
+            commands::reconnect,
             commands::control,
             commands::open_popover,
             commands::hide_popover,

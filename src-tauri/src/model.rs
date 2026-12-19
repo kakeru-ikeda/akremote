@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// A device discovered via mDNS (`_akscrobble._tcp`) or entered manually.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceInfo {
     /// Stable identity: mDNS full name, or "manual" for hand-entered targets.
@@ -17,14 +17,32 @@ pub struct DeviceInfo {
 
 impl DeviceInfo {
     pub fn base_url(&self) -> String {
-        format!("http://{}:{}", self.host, self.port)
+        if self.host.contains(':') && !self.host.starts_with('[') {
+            format!("http://[{}]:{}", self.host, self.port)
+        } else {
+            format!("http://{}:{}", self.host, self.port)
+        }
+    }
+
+    /// True when both records lead to the same server.
+    pub fn same_endpoint(&self, other: &DeviceInfo) -> bool {
+        self.host == other.host && self.port == other.port
+    }
+
+    /// The mDNS instance name is the app ("AKScrobble"), not the player.
+    pub fn display_name(&self) -> String {
+        if self.name.starts_with("AKScrobble") {
+            "SP3000".to_string()
+        } else {
+            self.name.clone()
+        }
     }
 }
 
 /// Everything the UI needs in one push. `status` is the raw /api/status JSON
 /// (kept untyped so the client tolerates server-side field additions);
 /// the typed accessors below cover what the tray logic needs.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     pub connected: bool,
@@ -32,20 +50,10 @@ pub struct Snapshot {
     pub status: Option<Value>,
     /// data: URL for /api/art, refreshed when the track changes.
     pub art_data_url: Option<String>,
-    /// Client-side receive time (unix ms) of `status`, for position interpolation.
+    /// Client clock (unix ms) at which `status.positionMs` was first seen.
     pub received_at_ms: i64,
-}
-
-impl Default for Snapshot {
-    fn default() -> Self {
-        Self {
-            connected: false,
-            device_name: None,
-            status: None,
-            art_data_url: None,
-            received_at_ms: 0,
-        }
-    }
+    /// Why the last session ended, while disconnected.
+    pub error: Option<String>,
 }
 
 /// Interpret the server `state` field defensively: the AKScrobble side may

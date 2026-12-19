@@ -27,13 +27,19 @@ pub async fn save_config(
     state: State<'_, Arc<Core>>,
     config: Config,
 ) -> Result<(), String> {
-    {
+    let saved = {
         let mut store = state.config.write().await;
         store.config = config;
-        store.save();
-    }
-    state.reconnect_notify.notify_waiters();
-    Ok(())
+        store.save()
+    };
+    state.notify_changed();
+    saved.map_err(|e| e.to_string())
+}
+
+/// "Search again": retry immediately instead of waiting out the backoff.
+#[tauri::command]
+pub fn reconnect(state: State<'_, Arc<Core>>) {
+    state.notify_changed();
 }
 
 /// action: play|pause|toggle|next|prev|seek|shuffle|repeat|setVolume|setDar|jumpToIndex

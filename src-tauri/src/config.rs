@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::io::Write;
 use std::path::PathBuf;
 
 use crate::model::DeviceInfo;
@@ -31,12 +32,22 @@ impl ConfigStore {
         Self { path, config }
     }
 
-    pub fn save(&self) {
+    /// Write atomically; the file holds the pairing token, so owner-only.
+    pub fn save(&self) -> std::io::Result<()> {
         if let Some(parent) = self.path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+            std::fs::create_dir_all(parent)?;
         }
-        if let Ok(text) = serde_json::to_string_pretty(&self.config) {
-            let _ = std::fs::write(&self.path, text);
-        }
+        let text = serde_json::to_string_pretty(&self.config)?;
+        let tmp = self.path.with_extension("json.tmp");
+        let _ = std::fs::remove_file(&tmp);
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.open(&tmp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, &self.path)
     }
 }

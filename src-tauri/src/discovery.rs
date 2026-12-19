@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use mdns_sd::{ServiceDaemon, ServiceEvent};
@@ -31,11 +32,18 @@ pub async fn run_discovery(app: AppHandle, core: Arc<Core>) {
     while let Ok(event) = receiver.recv_async().await {
         match event {
             ServiceEvent::ServiceResolved(info) => {
-                let host = info
-                    .get_addresses()
-                    .iter()
-                    .find(|ip| ip.is_ipv4())
-                    .or_else(|| info.get_addresses().iter().next())
+                // Prefer a routable IPv4 address; the set is unordered, so
+                // sort to keep the choice stable across announcements.
+                let mut addresses: Vec<_> = info.get_addresses().iter().collect();
+                addresses.sort_by_key(|ip| {
+                    let link_local = match ip {
+                        IpAddr::V4(v4) => v4.is_link_local(),
+                        IpAddr::V6(v6) => v6.segments()[0] & 0xffc0 == 0xfe80,
+                    };
+                    (link_local, !ip.is_ipv4(), ip.to_string())
+                });
+                let host = addresses
+                    .first()
                     .map(|ip| ip.to_string())
                     .unwrap_or_else(|| info.get_hostname().trim_end_matches('.').to_string());
                 // Instance name is the part before the service type; AKScrobble
@@ -53,8 +61,10 @@ pub async fn run_discovery(app: AppHandle, core: Arc<Core>) {
                     port: info.get_port(),
                     discovered: true,
                 };
-                found.insert(device.id.clone(), device);
-                publish(&app, &core, &found).await;
+                if found.get(&device.id) != Some(&device) {
+                    found.insert(device.id.clone(), device);
+                    publish(&app, &core, &found).await;
+                }
             }
             ServiceEvent::ServiceRemoved(_, fullname) => {
                 if found.remove(&fullname).is_some() {
@@ -72,5 +82,5 @@ async fn publish(app: &AppHandle, core: &Arc<Core>, found: &HashMap<String, Devi
     *core.devices.write().await = list.clone();
     let _ = app.emit("akr://devices", &list);
     // A newly resolved device may be the one the config is waiting for.
-    core.reconnect_notify.notify_waiters();
+    core.notify_changed();
 }
