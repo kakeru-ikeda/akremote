@@ -1,6 +1,6 @@
 (function () {
   const { invoke } = window.__TAURI__.core;
-  const { listen, emit } = window.__TAURI__.event;
+  const { listen } = window.__TAURI__.event;
   const windowLabel = window.__TAURI__.window.getCurrentWindow().label;
   if (windowLabel !== 'popover') {
     document.body.classList.add('windowed');
@@ -56,10 +56,6 @@
   let volDragging = false;
   let lastMarqueeKey = '';
   let lastArtUrl = null;
-  // Shuffle/repeat cannot be read back from AKMusic (design §5). null = unknown;
-  // after a click it is only our guess, and is labelled as such.
-  const optimistic = { shuffle: null, repeat: null };
-  let toggleDevice = null;
   let errorTimer = 0;
 
   function isPlayingState(st) {
@@ -124,22 +120,39 @@
     els.volReadout.innerHTML = `${val}<span class="volume-scale">/${max}</span>`;
   }
 
-  function paintToggle(btn, label, key) {
-    // AKMusic does not expose this state, so even a server-sent value is only
-    // an initial guess and is never presented as confirmed.
-    if (optimistic[key] === null && status && typeof status[key] === 'boolean') {
-      optimistic[key] = status[key];
-    }
-    const value = optimistic[key];
-    btn.classList.toggle('is-active', value === true);
-    btn.setAttribute('aria-pressed', value === null ? 'mixed' : String(value));
-    const text = value === null ? '切替（状態は取得できません）' : `：${value ? 'オン' : 'オフ'}`;
-    btn.title = `${label}${text}${value !== null ? '（推定）' : ''}`;
+  function knownMode(v, allowed) {
+    return typeof v === 'number' && allowed.includes(v) ? v : null;
   }
 
+  function shuffleMode() {
+    return knownMode(status && status.shuffleMode, [0, 1]);
+  }
+
+  function repeatMode() {
+    return knownMode(status && status.repeatMode, [0, 1, 2]);
+  }
+
+  const REPEAT_NEXT = { 0: 2, 2: 1, 1: 0 };
+
   function paintToggles() {
-    paintToggle(els.btnShuffle, 'シャッフル', 'shuffle');
-    paintToggle(els.btnRepeat, 'リピート', 'repeat');
+    const sm = shuffleMode();
+    els.btnShuffle.classList.toggle('is-active', sm === 1);
+    els.btnShuffle.classList.toggle('is-unknown', sm === null);
+    els.btnShuffle.setAttribute('aria-pressed', sm === null ? 'mixed' : String(sm === 1));
+    els.btnShuffle.title = sm === null
+      ? 'シャッフル（状態不明）'
+      : sm === 1 ? 'シャッフル：オン' : 'シャッフル：オフ';
+
+    const rm = repeatMode();
+    els.btnRepeat.classList.toggle('is-active', rm === 1 || rm === 2);
+    els.btnRepeat.classList.toggle('is-repeat-one', rm === 1);
+    els.btnRepeat.classList.toggle('is-unknown', rm === null);
+    els.btnRepeat.setAttribute('aria-pressed', rm === null ? 'mixed' : String(rm !== 0));
+    els.btnRepeat.title = {
+      0: 'リピート：オフ',
+      2: 'リピート：全曲',
+      1: 'リピート：1曲',
+    }[rm] || 'リピート（状態不明）';
   }
 
   function paintMarquee(st) {
@@ -197,17 +210,12 @@
     if (!connected) {
       // Drop everything learned from the dead session.
       status = null;
-      optimistic.shuffle = optimistic.repeat = null;
       els.disconnectedStatus.textContent = `${name} 未接続`;
       els.disconnectedTitle.textContent = `${name}が見つかりません`;
       els.disconnectedDesc.textContent = snap && snap.error === 'unauthorized'
         ? 'ペアリングが無効です。設定からもう一度ペアリングしてください。'
         : `同じホームネットワーク上に接続されていることを確認してください。設定から${name}を選び、6桁のコードでペアリングします。`;
       return;
-    }
-    if (snap.deviceName !== toggleDevice) {
-      toggleDevice = snap.deviceName;
-      optimistic.shuffle = optimistic.repeat = null;
     }
 
     const st = snap.status;
@@ -295,30 +303,14 @@
   $('btn-next').addEventListener('click', () => control('next'));
   $('btn-prev').addEventListener('click', () => control('prev'));
 
-  // Send-only toggles: flip the guess, and take it back if the send fails.
-  function sendToggle(key) {
-    const previous = optimistic[key];
-    optimistic[key] = !previous;
-    paintToggles();
-    emit('akr://toggle-guess', { key, value: optimistic[key], device: toggleDevice }).catch(() => {});
-    control(key).then((ok) => {
-      if (!ok) {
-        optimistic[key] = previous;
-        paintToggles();
-        emit('akr://toggle-guess', { key, value: optimistic[key], device: toggleDevice }).catch(() => {});
-      }
-    });
-  }
-  els.btnShuffle.addEventListener('click', () => sendToggle('shuffle'));
-  els.btnRepeat.addEventListener('click', () => sendToggle('repeat'));
-
-  listen('akr://toggle-guess', (e) => {
-    const p = e && e.payload;
-    if (!p || p.device !== toggleDevice) return;
-    if (p.key !== 'shuffle' && p.key !== 'repeat') return;
-    optimistic[p.key] = p.value;
-    paintToggles();
-  }).catch((e) => console.warn(e));
+  els.btnShuffle.addEventListener('click', () => {
+    const m = shuffleMode();
+    m === null ? control('shuffle') : control('shuffle', { value: m === 1 ? 0 : 1 });
+  });
+  els.btnRepeat.addEventListener('click', () => {
+    const m = repeatMode();
+    m === null ? control('repeat') : control('repeat', { value: REPEAT_NEXT[m] });
+  });
 
   const openSettings = () => invoke('open_settings').catch(() => {});
   $('btn-settings').addEventListener('click', openSettings);
