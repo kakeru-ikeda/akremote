@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AKRemote 設定</title>
+  <link rel="stylesheet" href="settings.css">
+</head>
+<body>
+  <main class="settings">
+    <h1>AKRemote 設定</h1>
+
+    <section>
+      <h2>検出された SP3000</h2>
+      <div id="device-list" class="device-list">
+        <p class="hint" id="device-empty">mDNS で検索中… 同じネットワークの SP3000 がここに出ます。</p>
+      </div>
+    </section>
+
+    <section>
+      <h2>手動接続 / ペアリング</h2>
+      <label class="field">
+        <span>アドレス（ホスト名または IP）</span>
+        <input id="in-host" type="text" placeholder="192.168.40.218" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="field">
+        <span>ポート</span>
+        <input id="in-port" type="number" min="1" max="65535" placeholder="8765">
+      </label>
+      <label class="field">
+        <span>ペアリングトークン</span>
+        <input id="in-token" type="password" placeholder="AKScrobble の Remote 設定に表示されるトークン" autocomplete="off" spellcheck="false">
+      </label>
+      <p class="hint">トークンは AKScrobble（SP3000 側）の Remote 設定画面で表示・再発行できます。入力したアドレスは、検出されたデバイスを選んだ場合も上書きできます。</p>
+    </section>
+
+    <div class="actions">
+      <span id="save-note" class="save-note"></span>
+      <button id="btn-close" class="btn" type="button">閉じる</button>
+      <button id="btn-save" class="btn btn-primary" type="button">保存</button>
+    </div>
+  </main>
+  <script src="settings.js"></script>
+</body>
+</html>
