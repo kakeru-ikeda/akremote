@@ -1,3 +1,4 @@
+mod autostart;
 mod client;
 mod commands;
 mod config;
@@ -7,6 +8,7 @@ mod sse;
 mod updater;
 
 use std::sync::Arc;
+#[cfg(not(target_os = "linux"))]
 use std::time::{Duration, Instant};
 
 use config::ConfigStore;
@@ -15,8 +17,10 @@ use tauri::{
     image::Image,
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent,
+    AppHandle, Emitter, Manager, WindowEvent,
 };
+#[cfg(not(target_os = "linux"))]
+use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
 use tokio::sync::{watch, Notify, RwLock};
 
 #[cfg(not(target_os = "linux"))]
@@ -48,6 +52,7 @@ pub struct Core {
     /// Last values pushed to the tray, to avoid redundant icon rewrites.
     tray_state: std::sync::Mutex<Option<(bool, bool, String, String)>>,
     /// When the popover was last dismissed by losing focus.
+    #[cfg(not(target_os = "linux"))]
     blur_hidden_at: std::sync::Mutex<Option<Instant>>,
     pub tray_items: std::sync::Mutex<Option<TrayItems>>,
     pub update: updater::UpdateStore,
@@ -64,6 +69,7 @@ impl Core {
             target: RwLock::new(None),
             http: client::http_client(),
             tray_state: std::sync::Mutex::new(None),
+            #[cfg(not(target_os = "linux"))]
             blur_hidden_at: std::sync::Mutex::new(None),
             tray_items: std::sync::Mutex::new(None),
             update: updater::UpdateStore::new(),
@@ -179,13 +185,6 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         ],
     )?;
 
-    #[cfg(target_os = "linux")]
-    {
-        let window_item =
-            MenuItem::with_id(app, "open_window", "ウィンドウで開く", true, None::<&str>)?;
-        menu.insert(&window_item, 1)?;
-    }
-
     if let Some(core) = app.try_state::<Arc<Core>>() {
         if let Ok(mut guard) = core.tray_items.lock() {
             *guard = Some(TrayItems {
@@ -203,9 +202,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
-            "open_popover" => show_popover(app),
-            #[cfg(target_os = "linux")]
-            "open_window" => show_now_playing(app),
+            "open_popover" => open_now_playing(app),
             "toggle" => spawn_control(app, "toggle"),
             "next" => spawn_control(app, "next"),
             "prev" => spawn_control(app, "prev"),
@@ -250,6 +247,7 @@ fn spawn_control(app: &AppHandle, action: &'static str) {
 
 /* --------------------------------- windows -------------------------------- */
 
+#[cfg(not(target_os = "linux"))]
 fn position_popover(win: &WebviewWindow) {
     // Fixed anchor near the tray: bottom-right for the Windows taskbar,
     // top-right for the macOS menu bar and the GNOME top bar (DESIGN §8).
@@ -278,6 +276,14 @@ fn position_popover(win: &WebviewWindow) {
     }
 }
 
+pub fn open_now_playing(app: &AppHandle) {
+    #[cfg(target_os = "linux")]
+    show_now_playing(app);
+    #[cfg(not(target_os = "linux"))]
+    show_popover(app);
+}
+
+#[cfg(not(target_os = "linux"))]
 pub fn show_popover(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("popover") {
         position_popover(&win);
@@ -287,9 +293,12 @@ pub fn show_popover(app: &AppHandle) {
 }
 
 pub fn hide_popover(app: &AppHandle) {
+    #[cfg(not(target_os = "linux"))]
     if let Some(win) = app.get_webview_window("popover") {
         let _ = win.hide();
     }
+    #[cfg(target_os = "linux")]
+    let _ = app;
 }
 
 #[cfg(target_os = "linux")]
@@ -323,7 +332,7 @@ fn show_now_playing(app: &AppHandle) {
 }
 
 // Only reachable from the tray click handler, which Linux never delivers.
-#[cfg_attr(target_os = "linux", allow(dead_code))]
+#[cfg(not(target_os = "linux"))]
 fn toggle_popover(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("popover") {
         // Clicking the tray icon first blurs (and hides) the popover; without
@@ -357,13 +366,19 @@ pub fn show_settings(app: &AppHandle) {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_popover(app);
+            open_now_playing(app);
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .setup(|app| {
             let config_dir = app.path().app_config_dir()?;
-            let core = Arc::new(Core::new(ConfigStore::load(config_dir)));
+            let mut store = ConfigStore::load(config_dir);
+            autostart::apply_at_startup(app.handle(), &mut store);
+            let core = Arc::new(Core::new(store));
             app.manage(core.clone());
 
             build_tray(app.handle())?;
@@ -383,6 +398,7 @@ pub fn run() {
                     let _ = window.hide();
                 }
                 // Popover dismisses when it loses focus.
+                #[cfg(not(target_os = "linux"))]
                 WindowEvent::Focused(false) if window.label() == "popover" => {
                     if let Some(core) = window.try_state::<Arc<Core>>() {
                         if let Ok(mut at) = core.blur_hidden_at.lock() {
@@ -408,7 +424,54 @@ pub fn run() {
             commands::hide_current_window,
             commands::get_update_state,
             commands::install_update,
+            commands::get_autostart,
+            commands::set_autostart,
         ])
         .run(tauri::generate_context!())
         .expect("error while running AKRemote");
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    #[test]
+    fn linux_conf_only_overrides_windows_with_identical_settings() {
+        let base: Value = serde_json::from_str(include_str!("../tauri.conf.json"))
+            .expect("parse tauri.conf.json");
+        let linux: Value = serde_json::from_str(include_str!("../tauri.linux.conf.json"))
+            .expect("parse tauri.linux.conf.json");
+
+        let linux_obj = linux.as_object().expect("linux conf top-level object");
+        let linux_keys: Vec<&str> = linux_obj.keys().map(String::as_str).collect();
+        assert_eq!(linux_keys, vec!["app"]);
+
+        let linux_app = linux_obj["app"].as_object().expect("linux app object");
+        let linux_app_keys: Vec<&str> = linux_app.keys().map(String::as_str).collect();
+        assert_eq!(linux_app_keys, vec!["windows"]);
+
+        let linux_windows = linux_app["windows"]
+            .as_array()
+            .expect("linux app.windows array");
+        let linux_labels: Vec<&str> = linux_windows
+            .iter()
+            .map(|w| w["label"].as_str().expect("linux window label"))
+            .collect();
+        assert_eq!(linux_labels, vec!["settings"]);
+
+        let base_windows = base["app"]["windows"]
+            .as_array()
+            .expect("base app.windows array");
+        let base_labels: Vec<&str> = base_windows
+            .iter()
+            .map(|w| w["label"].as_str().expect("base window label"))
+            .collect();
+        assert!(base_labels.contains(&"popover"));
+
+        let base_settings = base_windows
+            .iter()
+            .find(|w| w["label"].as_str() == Some("settings"))
+            .expect("base settings window");
+        assert_eq!(&linux_windows[0], base_settings);
+    }
 }

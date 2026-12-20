@@ -15,22 +15,27 @@ pub struct Config {
     /// Last selected / manually entered device (kept so a manual target
     /// survives restarts even before mDNS sees anything).
     pub device: Option<DeviceInfo>,
+    /// Start at OS login. `None` = no saved preference yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autostart: Option<bool>,
 }
 
 pub struct ConfigStore {
     path: PathBuf,
     pub config: Config,
+    pub persist_blocked: bool,
 }
 
 impl ConfigStore {
     pub fn load(config_dir: PathBuf) -> Self {
         let path = config_dir.join("config.json");
-        let mut config = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let (mut config, persist_blocked) = parse_config(std::fs::read_to_string(&path));
         normalize_legacy(&mut config);
-        Self { path, config }
+        Self {
+            path,
+            config,
+            persist_blocked,
+        }
     }
 
     /// Write atomically; the file holds the pairing token, so owner-only.
@@ -50,6 +55,23 @@ impl ConfigStore {
         file.sync_all()?;
         drop(file);
         std::fs::rename(&tmp, &self.path)
+    }
+}
+
+fn parse_config(read: std::io::Result<String>) -> (Config, bool) {
+    match read {
+        Ok(s) => match serde_json::from_str(&s) {
+            Ok(config) => (config, false),
+            Err(e) => {
+                eprintln!("[akremote] config.json unparsable: {e}");
+                (Config::default(), true)
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Config::default(), false),
+        Err(e) => {
+            eprintln!("[akremote] config.json unreadable: {e}");
+            (Config::default(), true)
+        }
     }
 }
 
@@ -103,5 +125,59 @@ mod tests {
         let mut cfg_none = Config::default();
         normalize_legacy(&mut cfg_none);
         assert!(cfg_none.device.is_none());
+    }
+
+    #[test]
+    fn legacy_json_without_autostart_is_none() {
+        let cfg: Config = serde_json::from_str(r#"{"token":"t","deviceId":null}"#).unwrap();
+        assert_eq!(cfg.autostart, None);
+    }
+
+    #[test]
+    fn autostart_key_name() {
+        let cfg = Config {
+            autostart: Some(false),
+            ..Default::default()
+        };
+        let val = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(val.get("autostart"), Some(&serde_json::json!(false)));
+
+        let parsed: Config = serde_json::from_str(r#"{"autostart":true}"#).unwrap();
+        assert_eq!(parsed.autostart, Some(true));
+    }
+
+    #[test]
+    fn none_autostart_is_not_serialized() {
+        let val = serde_json::to_value(&Config::default()).unwrap();
+        assert!(val.get("autostart").is_none());
+    }
+
+    #[test]
+    fn parse_config_flags() {
+        let (cfg, blocked) = parse_config(Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "not found",
+        )));
+        assert_eq!(cfg.token, "");
+        assert_eq!(cfg.autostart, None);
+        assert!(!blocked);
+
+        let (cfg, blocked) = parse_config(Ok("{".to_string()));
+        assert_eq!(cfg.token, "");
+        assert_eq!(cfg.autostart, None);
+        assert!(blocked);
+
+        let (cfg, blocked) = parse_config(Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "denied",
+        )));
+        assert_eq!(cfg.token, "");
+        assert_eq!(cfg.autostart, None);
+        assert!(blocked);
+
+        let (cfg, blocked) = parse_config(Ok(r#"{"token":"abc","autostart":true}"#.to_string()));
+        assert_eq!(cfg.token, "abc");
+        assert_eq!(cfg.autostart, Some(true));
+        assert!(!blocked);
     }
 }

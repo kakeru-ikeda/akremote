@@ -22,6 +22,18 @@ notification-access permission is needed.
 Out of scope (no entry point exists on the firmware): switching the playback
 context (playlist) remotely, starting an out-of-context track, queue display.
 
+## Desktop behaviour
+
+- Windows/macOS: a left click on the tray icon toggles the Now Playing popover,
+  which hides when it loses focus.
+- Linux (Ubuntu/AppIndicator): tray clicks are not delivered, so Now Playing is
+  window-only. "Now Playing を開く" in the tray menu, or launching the app a
+  second time, opens a normal window.
+- Autostart: on by default (registered at first launch). Turn it off with
+  「OS起動時に起動」 in Settings. The method is LaunchAgent on macOS, the Run
+  registry key on Windows, and `~/.config/autostart` on Linux (the AppImage path
+  when run as an AppImage).
+
 ## Stack
 
 - Client: Tauri v2, identifier `club.sukisuki.akremote`

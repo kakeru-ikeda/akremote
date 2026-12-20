@@ -14,6 +14,8 @@
   const pairBtn = $('btn-pair');
   const pairNoteEl = $('pair-note');
   const targetEl = $('pair-target');
+  const autostartEl = $('in-autostart');
+  const autostartNoteEl = $('autostart-note');
 
   const PAIR_ERRORS = {
     invalid_code: 'コードが違うか期限切れです。プレイヤーの画面のコードを確認して入力し直してください。',
@@ -127,7 +129,25 @@
     pairNoteEl.classList.toggle('is-error', !!isError);
   }
 
+  function autostartNote(text, isError) {
+    autostartNoteEl.textContent = text;
+    autostartNoteEl.classList.toggle('is-error', !!isError);
+  }
+
+  async function loadAutostart() {
+    autostartEl.disabled = true;
+    autostartNote('');
+    try {
+      autostartEl.checked = await invoke('get_autostart');
+      autostartEl.disabled = false;
+    } catch (e) {
+      console.warn(e);
+      autostartNote('自動起動の状態を取得できませんでした。', true);
+    }
+  }
+
   async function load() {
+    loadAutostart();
     try {
       const cfg = await invoke('get_config');
       tokenEl.value = cfg.token || '';
@@ -215,6 +235,25 @@
 
   $('btn-close').addEventListener('click', () => {
     invoke('hide_current_window').catch(() => {});
+  });
+
+  autostartEl.addEventListener('change', async () => {
+    const want = autostartEl.checked;
+    autostartEl.disabled = true;
+    autostartNote('');
+    try {
+      autostartEl.checked = await invoke('set_autostart', { enabled: want });
+    } catch (e) {
+      console.warn(e);
+      autostartNote('自動起動の設定を変更できませんでした。', true);
+      try {
+        autostartEl.checked = await invoke('get_autostart');
+      } catch (_) {
+        autostartEl.checked = !want;
+      }
+    } finally {
+      autostartEl.disabled = false;
+    }
   });
 
   listen('akr://devices', (e) => {

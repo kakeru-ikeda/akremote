@@ -29,6 +29,15 @@
       <p class="hint">コードはプレイヤーの AKScrobble → Remote settings に表示されます（10分で更新）。</p>
     </form>
 
+    <section>
+      <h2>起動</h2>
+      <label class="toggle-row">
+        <span>OS起動時に起動</span>
+        <input id="in-autostart" type="checkbox" role="switch">
+      </label>
+      <p class="toggle-note" id="autostart-note" role="status" aria-live="polite"></p>
+    </section>
+
     <details class="advanced">
       <summary>詳細設定 / 手動接続</summary>
       <label class="field">
