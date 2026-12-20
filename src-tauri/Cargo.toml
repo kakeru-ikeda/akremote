@@ -1,6 +1,6 @@
 [package]
 name = "akremote"
-version = "0.1.0"
+version = "0.2.0"
 description = "Tray remote control for AKMusic on Astell&Kern SP3000, via AKScrobble RemoteServer"
 authors = ["kakeru-ikeda"]
 edition = "2021"

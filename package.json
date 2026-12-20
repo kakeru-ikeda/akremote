@@ -1,1 +1,1 @@
-{"description":"Tray remote control for AKMusic on Astell&Kern players, via AKScrobble RemoteServer","devDependencies":{"@tauri-apps/cli":"^2"},"name":"akremote","private":true,"scripts":{"tauri":"tauri"},"version":"0.1.0"}
+{"description":"Tray remote control for AKMusic on Astell&Kern players, via AKScrobble RemoteServer","devDependencies":{"@tauri-apps/cli":"^2"},"name":"akremote","private":true,"scripts":{"tauri":"tauri"},"version":"0.2.0"}
