@@ -22,6 +22,8 @@ pub async fn get_config(state: State<'_, Arc<Core>>) -> Result<Config, String> {
     Ok(state.config.read().await.config.clone())
 }
 
+/// Save settings from the UI. `autostart` belongs to `set_autostart` and the
+/// incoming value is ignored.
 #[tauri::command]
 pub async fn save_config(
     state: State<'_, Arc<Core>>,
@@ -29,6 +31,8 @@ pub async fn save_config(
 ) -> Result<(), String> {
     let saved = {
         let mut store = state.config.write().await;
+        let mut config = config;
+        config.autostart = store.config.autostart;
         store.config = config;
         store.save()
     };
@@ -52,6 +56,7 @@ pub async fn pair_device(
             token,
             device_id: Some(device.id.clone()),
             device: Some(device),
+            autostart: store.config.autostart,
         };
         store.save()
     };
