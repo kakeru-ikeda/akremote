@@ -98,7 +98,7 @@ pub async fn control(
 
 #[tauri::command]
 pub fn open_popover(app: AppHandle) -> Result<(), String> {
-    crate::show_popover(&app);
+    crate::open_now_playing(&app);
     Ok(())
 }
 

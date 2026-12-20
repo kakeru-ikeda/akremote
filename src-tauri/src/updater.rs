@@ -146,7 +146,7 @@ async fn check_inner(app: &AppHandle, core: &Core, manual: bool) {
             )
             .await;
             if manual {
-                crate::show_popover(app);
+                crate::open_now_playing(app);
             }
         }
         Ok(None) => {
