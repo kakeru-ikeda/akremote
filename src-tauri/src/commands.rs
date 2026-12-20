@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use tauri::{AppHandle, State};
+use tauri_plugin_autostart::ManagerExt;
 
 use crate::config::Config;
 use crate::model::{DeviceInfo, Snapshot};
@@ -34,7 +35,10 @@ pub async fn save_config(
         let mut config = config;
         config.autostart = store.config.autostart;
         store.config = config;
-        store.save()
+        let saved = store.save();
+        // A successful write replaces an unreadable file with a good one.
+        store.persist_blocked &= saved.is_err();
+        saved
     };
     state.notify_changed();
     saved.map_err(|e| e.to_string())
@@ -58,7 +62,9 @@ pub async fn pair_device(
             device: Some(device),
             autostart: store.config.autostart,
         };
-        store.save()
+        let saved = store.save();
+        store.persist_blocked &= saved.is_err();
+        saved
     };
     state.notify_changed();
     saved.map_err(|e| {
@@ -137,4 +143,44 @@ pub async fn install_update(
     state: State<'_, Arc<Core>>,
 ) -> Result<(), String> {
     crate::updater::install_update(&app, &state).await
+}
+
+#[tauri::command]
+pub fn get_autostart(app: AppHandle) -> Result<bool, String> {
+    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn set_autostart(
+    app: AppHandle,
+    state: State<'_, Arc<Core>>,
+    enabled: bool,
+) -> Result<bool, String> {
+    let autolaunch = app.autolaunch();
+    let res = if enabled {
+        autolaunch.enable()
+    } else {
+        autolaunch.disable()
+    };
+    if let Err(e) = res {
+        eprintln!("[akremote] set_autostart: {e}");
+        return Err(e.to_string());
+    }
+
+    let saved = {
+        let mut store = state.config.write().await;
+        if store.persist_blocked {
+            eprintln!("[akremote] autostart: config.json unreadable, not saving preference");
+            Ok(())
+        } else {
+            store.config.autostart = Some(enabled);
+            store.save()
+        }
+    };
+    if let Err(e) = saved {
+        eprintln!("[akremote] autostart: saving preference failed: {e}");
+        return Err("save_failed".to_string());
+    }
+
+    Ok(autolaunch.is_enabled().unwrap_or(enabled))
 }

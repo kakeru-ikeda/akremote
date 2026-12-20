@@ -1,3 +1,4 @@
+mod autostart;
 mod client;
 mod commands;
 mod config;
@@ -369,9 +370,15 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .setup(|app| {
             let config_dir = app.path().app_config_dir()?;
-            let core = Arc::new(Core::new(ConfigStore::load(config_dir)));
+            let mut store = ConfigStore::load(config_dir);
+            autostart::apply_at_startup(app.handle(), &mut store);
+            let core = Arc::new(Core::new(store));
             app.manage(core.clone());
 
             build_tray(app.handle())?;
@@ -417,6 +424,8 @@ pub fn run() {
             commands::hide_current_window,
             commands::get_update_state,
             commands::install_update,
+            commands::get_autostart,
+            commands::set_autostart,
         ])
         .run(tauri::generate_context!())
         .expect("error while running AKRemote");
